@@ -90,7 +90,9 @@ class DesignLanguageReader
     }
 
     /**
-     * Region subtag in upper case: the first one of 2 letters or 3 digits.
+     * Region subtag in upper case: the first one of 2 letters or 3 digits before any extension or private use part.
+     *
+     * A single character subtag, such as x or u, starts those parts, so nothing after it is a region (RFC 5646).
      *
      * @param list<string> $subtags Subtags after the language
      *
@@ -99,6 +101,9 @@ class DesignLanguageReader
     private function region(array $subtags): ?string
     {
         foreach ($subtags as $subtag) {
+            if (1 === strlen($subtag)) {
+                return null;
+            }
             if (1 === preg_match('/^([a-z]{2}|\d{3})$/i', $subtag)) {
                 return strtoupper($subtag);
             }

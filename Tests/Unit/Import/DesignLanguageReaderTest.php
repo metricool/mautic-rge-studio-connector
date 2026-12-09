@@ -48,6 +48,9 @@ final class DesignLanguageReaderTest extends TestCase
         yield 'other region of a listed language dropped' => ['<html lang="pt-PT"><body></body></html>', 'pt'];
         yield 'script before the listed region' => ['<html lang="pt-Latn-BR"><body></body></html>', 'pt_BR'];
         yield 'numeric region dropped' => ['<html lang="es-419"><body></body></html>', 'es'];
+        yield 'private use part is no region' => ['<html lang="pt-x-br"><body></body></html>', 'pt'];
+        yield 'extension part is no region' => ['<html lang="pt-u-rg-br"><body></body></html>', 'pt'];
+        yield 'region before a private use part' => ['<html lang="pt-BR-x-test"><body></body></html>', 'pt_BR'];
         yield 'no lang' => ['<html><body></body></html>', null];
         yield 'empty lang' => ['<html lang=""><body></body></html>', null];
         yield 'lang only on body' => ['<html><body lang="es"></body></html>', null];
