@@ -23,6 +23,7 @@ final class TagRuleTest extends TestCase
         self::assertSame(TagRule::TABLE, $metadata->getTableName());
         self::assertSame(['rge_studio_tag_rule_unique' => ['columns' => ['tag', 'lang']]], $metadata->table['uniqueConstraints'] ?? null);
         self::assertSame(['id'], $metadata->getIdentifierFieldNames());
+        self::assertSame('utf8mb4_bin', $metadata->getFieldMapping('tag')['options']['collation'] ?? null);
 
         $expected = [
             'tag'            => ['tag', 'string', 191, false],

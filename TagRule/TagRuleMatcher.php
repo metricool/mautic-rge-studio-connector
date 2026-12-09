@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace MauticPlugin\RgeStudioConnectorBundle\TagRule;
 
-use Doctrine\DBAL\Exception\TableNotFoundException;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\TagRule;
 use MauticPlugin\RgeStudioConnectorBundle\Settings\ConnectorSettings;
 
@@ -28,29 +27,22 @@ class TagRuleMatcher
     }
 
     /**
-     * Email settings the tag rules give a design, null when the rule tables are missing.
+     * Email settings the tag rules give a design.
      *
-     * A rule applies when its tag is on the design and its language is the email's language, that language without
+     * A rule applies when its tag is on the design and its language is the design's language, that language without
      * its region, or any language. Within one tag, each setting comes from the rule with the most specific language
      * that gives it. Across tags, a setting two tags give with different values is not set and is reported.
      *
      * @param list<string>                $tags     Design tags
-     * @param string|null                 $language Email language, null when the design has none Mautic knows
+     * @param string|null                 $language Design language, null when the design has none Mautic knows
      * @param array<string, list<string>> $problems Problems by marker kind, added to
      *
-     * @return RuleValues|null
+     * @return RuleValues
      */
-    public function ruleValues(array $tags, ?string $language, array &$problems): ?RuleValues
+    public function ruleValues(array $tags, ?string $language, array &$problems): RuleValues
     {
-        $tags = array_values(array_unique(array_map(fn (string $tag): string => $this->settings->normaliseTag($tag), $tags)));
-
-        try {
-            $rules = $this->store->rulesForTags($tags);
-        } catch (TableNotFoundException) {
-            $problems[ConnectorSettings::MARKER_OTHER][] = 'The tag rule tables are missing, so no tag rule was applied. Reload the plugins.';
-
-            return null;
-        }
+        $tags  = array_values(array_unique(array_map(fn (string $tag): string => $this->settings->normaliseTag($tag), $tags)));
+        $rules = $this->store->rulesForTags($tags);
 
         $languageChain = $this->languageChain($language);
         $rulesByTag    = [];

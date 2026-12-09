@@ -184,7 +184,7 @@ class EmailImporter
         $email->setDescription($this->description($export, $problems, $ruleValues->ruleLabels ?? []));
 
         $this->actAs->run($user, fn () => $this->emailModel->saveEntity($email, false));
-        $this->filler->saveOwnedValues($email, $ruleValues, $this->now());
+        $this->filler->saveKeptValues($email, $ruleValues, $this->now());
 
         return new ImportResult($state, $email->getId(), $this->count($problems));
     }

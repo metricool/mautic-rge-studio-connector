@@ -21,33 +21,36 @@ class RuleValuesWriter
     }
 
     /**
-     * Write the tag rule settings into an email and tell which settings the rules now own there.
+     * Write the tag rule settings into an email and tell what to keep as the rules' last writes.
      *
-     * A setting is written when the email has none, when it still holds what the rules wrote last time, or when it
-     * already equals the new value. A setting the rules gave before and no longer give is emptied. A setting changed
-     * by hand in Mautic stays.
+     * A setting is written when it still holds what the rules wrote last time, empty when they wrote nothing, or when
+     * it already equals the new value. A setting the rules gave before and no longer give is emptied. A setting
+     * changed by hand in Mautic, emptied included, stays, and the rules' earlier value is kept for it, so the hand
+     * change keeps winning on later exports.
      *
      * @param Email                       $email          Email being saved
      * @param RuleValues                  $ruleValues     Settings the tag rules give now
      * @param RuleValues                  $previousValues Settings the tag rules wrote into this email last time
      * @param array<string, list<string>> $problems       Problems by marker kind, added to
      *
-     * @return RuleValues Settings the rules own in the email after this write
+     * @return RuleValues Settings to keep as the rules' last writes for this email
      */
     public function write(Email $email, RuleValues $ruleValues, RuleValues $previousValues, array &$problems): RuleValues
     {
-        $ownedValues = RuleValues::none();
+        $keptValues = RuleValues::none();
         foreach (RuleValues::FIELDS as $field) {
-            $emailValue = $this->emailValue($email, $field);
-            $ruleValue  = $ruleValues->value($field);
-            if (null !== $emailValue && $emailValue !== $previousValues->value($field) && $emailValue !== $ruleValue) {
+            $emailValue    = $this->emailValue($email, $field);
+            $ruleValue     = $ruleValues->value($field);
+            $previousValue = $previousValues->value($field);
+            if ($emailValue !== $previousValue && $emailValue !== $ruleValue) {
+                $keptValues = $keptValues->with($field, $previousValue);
                 continue;
             }
 
-            $ownedValues = $ownedValues->with($field, $this->setEmailValue($email, $field, $ruleValue, $problems));
+            $keptValues = $keptValues->with($field, $this->setEmailValue($email, $field, $ruleValue, $problems));
         }
 
-        return $ownedValues;
+        return $keptValues;
     }
 
     /**

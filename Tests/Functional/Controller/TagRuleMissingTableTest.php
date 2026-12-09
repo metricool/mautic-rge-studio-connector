@@ -39,7 +39,7 @@ final class TagRuleMissingTableTest extends MauticMysqlTestCase
         $crawler = $this->client->request('GET', '/s/rge-studio/tag-rules');
 
         self::assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode());
-        self::assertStringContainsString('The tag rule tables are missing. Ask an administrator to reload the plugins.', (string) $this->client->getResponse()->getContent());
+        self::assertStringContainsString('The tag rule tables are missing. Mautic creates them when the plugins are reloaded after the plugin is installed or updated.', (string) $this->client->getResponse()->getContent());
         self::assertCount(1, $crawler->filter('#rge-tag-rules-empty'));
     }
 }

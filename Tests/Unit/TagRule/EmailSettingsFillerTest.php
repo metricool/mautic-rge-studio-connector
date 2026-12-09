@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace MauticPlugin\RgeStudioConnectorBundle\Tests\Unit\TagRule;
 
 use Mautic\EmailBundle\Entity\Email;
+use MauticPlugin\RgeStudioConnectorBundle\Import\ConnectorConfigurationException;
 use MauticPlugin\RgeStudioConnectorBundle\Import\DesignLanguageReader;
 use MauticPlugin\RgeStudioConnectorBundle\Payload\DesignExport;
 use MauticPlugin\RgeStudioConnectorBundle\Payload\DesignExportParser;
+use MauticPlugin\RgeStudioConnectorBundle\Settings\ConnectorSettings;
 use MauticPlugin\RgeStudioConnectorBundle\TagRule\EmailSettingsFiller;
 use MauticPlugin\RgeStudioConnectorBundle\TagRule\RuleValues;
 use MauticPlugin\RgeStudioConnectorBundle\TagRule\RuleValuesWriter;
@@ -26,6 +28,7 @@ final class EmailSettingsFillerTest extends TestCase
     {
         $email = $this->savedEmail(12);
         $store = $this->createMock(TagRuleStore::class);
+        $store->expects(self::once())->method('checkTables');
         $store->expects(self::once())->method('emailRuleValues')->with(12)->willReturn(RuleValues::fromRow([RuleValues::FROM_NAME => 'Old']));
         $writer = $this->createMock(RuleValuesWriter::class);
         $writer->expects(self::once())->method('write')
@@ -33,12 +36,13 @@ final class EmailSettingsFillerTest extends TestCase
             ->willReturn(RuleValues::fromRow([RuleValues::FROM_NAME => 'Press']));
         $problems = [];
 
-        $ownedValues = $this->filler('es', RuleValues::fromRow([RuleValues::FROM_NAME => 'Press'], ['pr']), $writer, $store)->fill($email, $this->export(), $problems);
+        $keptValues = $this->filler('es', RuleValues::fromRow([RuleValues::FROM_NAME => 'Press'], ['pr']), $writer, $store)->fill($email, $this->export(), $problems);
 
         self::assertSame('es', $email->getLanguage());
-        self::assertNotNull($ownedValues);
-        self::assertSame('Press', $ownedValues->value(RuleValues::FROM_NAME));
-        self::assertSame(['pr'], $ownedValues->ruleLabels);
+        self::assertNotNull($keptValues);
+        self::assertSame('Press', $keptValues->value(RuleValues::FROM_NAME));
+        self::assertSame(['pr'], $keptValues->ruleLabels);
+        self::assertSame([], $problems);
     }
 
     /**
@@ -64,31 +68,34 @@ final class EmailSettingsFillerTest extends TestCase
     }
 
     /**
-     * Without the rule tables nothing is written and nothing is saved.
+     * Without the rule tables the language is still set, nothing is written or saved, and the email says why.
      *
      * @return void
      */
     public function testMissingTablesWriteNothing(): void
     {
         $store = $this->createMock(TagRuleStore::class);
+        $store->method('checkTables')->willThrowException(new ConnectorConfigurationException('The plugin table x is missing.'));
         $store->expects(self::never())->method('emailRuleValues');
         $store->expects(self::never())->method('saveEmailRuleValues');
         $writer = $this->createMock(RuleValuesWriter::class);
         $writer->expects(self::never())->method('write');
         $email    = $this->savedEmail(12);
         $problems = [];
-        $filler   = $this->filler('es', null, $writer, $store);
+        $filler   = $this->filler('es', RuleValues::none(), $writer, $store);
 
         self::assertNull($filler->fill($email, $this->export(), $problems));
-        $filler->saveOwnedValues($email, null, new \DateTimeImmutable());
+        self::assertSame('es', $email->getLanguage());
+        self::assertSame([ConnectorSettings::MARKER_OTHER => ['The tag rule tables are missing, so no tag rule was applied.']], $problems);
+        $filler->saveKeptValues($email, null, new \DateTimeImmutable());
     }
 
     /**
-     * The values the rules own are saved for a saved email only.
+     * The rules' last writes are saved for a saved email only.
      *
      * @return void
      */
-    public function testSaveOwnedValues(): void
+    public function testSaveKeptValues(): void
     {
         $values = RuleValues::fromRow([RuleValues::FROM_NAME => 'Press']);
         $now    = new \DateTimeImmutable();
@@ -96,8 +103,8 @@ final class EmailSettingsFillerTest extends TestCase
         $store->expects(self::once())->method('saveEmailRuleValues')->with(12, $values, $now);
         $filler = $this->filler(null, RuleValues::none(), $this->createMock(RuleValuesWriter::class), $store);
 
-        $filler->saveOwnedValues($this->savedEmail(12), $values, $now);
-        $filler->saveOwnedValues(new Email(), $values, $now);
+        $filler->saveKeptValues($this->savedEmail(12), $values, $now);
+        $filler->saveKeptValues(new Email(), $values, $now);
     }
 
     /**
@@ -117,13 +124,13 @@ final class EmailSettingsFillerTest extends TestCase
      * Filler over a reader and a matcher that give fixed answers.
      *
      * @param string|null      $language   Language the reader gives
-     * @param RuleValues|null  $ruleValues Values the matcher gives, null for missing tables
+     * @param RuleValues       $ruleValues Values the matcher gives
      * @param RuleValuesWriter $writer     Writer
      * @param TagRuleStore     $store      Store
      *
      * @return EmailSettingsFiller
      */
-    private function filler(?string $language, ?RuleValues $ruleValues, RuleValuesWriter $writer, TagRuleStore $store): EmailSettingsFiller
+    private function filler(?string $language, RuleValues $ruleValues, RuleValuesWriter $writer, TagRuleStore $store): EmailSettingsFiller
     {
         $languages = $this->createMock(DesignLanguageReader::class);
         $languages->method('mauticLanguage')->willReturn($language);

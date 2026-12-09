@@ -1007,7 +1007,7 @@ final class EmailImporterTest extends MauticMysqlTestCase
         self::assertSame([
             RuleValues::FROM_NAME        => 'Newsletter',
             RuleValues::FROM_ADDRESS     => null,
-            RuleValues::REPLY_TO_ADDRESS => null,
+            RuleValues::REPLY_TO_ADDRESS => 'reply@example.com',
             RuleValues::CATEGORY_ID      => null,
         ], $store->emailRuleValues((int) $emailAfterFix->getId())->toRow());
     }
@@ -1051,7 +1051,7 @@ final class EmailImporterTest extends MauticMysqlTestCase
         $filler   = new EmailSettingsFiller(new DesignLanguageReader($settings), new TagRuleMatcher($store, $settings), new RuleValuesWriter($this->em), $store);
 
         $this->expectException(ConnectorConfigurationException::class);
-        $this->expectExceptionMessage('The plugin table rge_studio_tag_rules_missing is missing. Reload the plugins.');
+        $this->expectExceptionMessage('The plugin table rge_studio_tag_rules_missing is missing. Mautic creates it when the plugins are reloaded after the plugin is installed or updated.');
         $this->importer([], null, null, null, $filler)->checkConfiguration();
     }
 

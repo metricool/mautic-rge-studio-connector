@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace MauticPlugin\RgeStudioConnectorBundle\Tests\Unit\TagRule;
 
-use Doctrine\DBAL\Driver\Exception as DriverException;
-use Doctrine\DBAL\Exception\TableNotFoundException;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\TagRule;
 use MauticPlugin\RgeStudioConnectorBundle\Settings\ConnectorSettings;
 use MauticPlugin\RgeStudioConnectorBundle\TagRule\RuleValues;
@@ -29,7 +27,6 @@ final class TagRuleMatcherTest extends TestCase
 
         $values = (new TagRuleMatcher($store, SettingsStub::create()))->ruleValues([' PR ', 'pr', 'News'], 'es', $problems);
 
-        self::assertNotNull($values);
         self::assertSame(array_fill_keys(RuleValues::FIELDS, null), $values->toRow());
         self::assertSame([], $values->ruleLabels);
         self::assertSame($this->problems(), $problems);
@@ -198,23 +195,6 @@ final class TagRuleMatcherTest extends TestCase
     }
 
     /**
-     * Without the rule tables, no rule applies, the import goes on, and the email says why.
-     *
-     * @return void
-     */
-    public function testMissingTablesAreReported(): void
-    {
-        $store = $this->createMock(TagRuleStore::class);
-        $store->method('rulesForTags')->willThrowException(new TableNotFoundException($this->createMock(DriverException::class), null));
-        $problems = $this->problems();
-
-        $values = (new TagRuleMatcher($store, SettingsStub::create()))->ruleValues(['pr'], 'es', $problems);
-
-        self::assertNull($values);
-        self::assertSame(['The tag rule tables are missing, so no tag rule was applied. Reload the plugins.'], $problems[ConnectorSettings::MARKER_OTHER]);
-    }
-
-    /**
      * Run the matcher over a fixed list of rules, as the store would return them for the tags.
      *
      * @param list<TagRule>               $rules    Rules the store holds
@@ -231,10 +211,7 @@ final class TagRuleMatcherTest extends TestCase
             static fn (array $requestedTags): array => array_values(array_filter($rules, static fn (TagRule $rule): bool => in_array($rule->getTag(), $requestedTags, true)))
         );
 
-        $values = (new TagRuleMatcher($store, SettingsStub::create()))->ruleValues($tags, $language, $problems);
-        self::assertNotNull($values);
-
-        return $values;
+        return (new TagRuleMatcher($store, SettingsStub::create()))->ruleValues($tags, $language, $problems);
     }
 
     /**

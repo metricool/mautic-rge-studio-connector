@@ -69,7 +69,8 @@ final class TagRuleStoreTest extends MauticMysqlTestCase
     }
 
     /**
-     * Only rules whose tag is exactly one of the given tags are returned, even where the database ignores accents.
+     * Only rules whose tag is exactly one of the given tags are returned, and tags that differ only by an accent are
+     * two tags, even in the same language.
      *
      * @return void
      */
@@ -84,12 +85,11 @@ final class TagRuleStoreTest extends MauticMysqlTestCase
         self::assertSame(['news', 'prensa'], array_map(static fn (TagRule $rule): string => $rule->getTag(), $store->rulesForTags(['prensa', 'news', 'missing'])));
         self::assertSame([], $store->rulesForTags(['prénsa', 'missing']));
 
-        $store->deleteRule((int) $store->rulesForTags(['prensa'])[0]->getId());
         $store->saveRule($this->rule('prénsa', '', 'Accented', null, null, null), 'Admin User', new \DateTimeImmutable());
-        $store->saveRule($this->rule('prensa', 'es', 'Plain', null, null, null), 'Admin User', new \DateTimeImmutable());
 
-        self::assertSame(['prensa (es)'], array_map(static fn (TagRule $rule): string => $rule->label(), $store->rulesForTags(['prensa'])));
-        self::assertSame(['prénsa'], array_map(static fn (TagRule $rule): string => $rule->label(), $store->rulesForTags(['prénsa'])));
+        self::assertSame(['Name'], array_map(static fn (TagRule $rule): ?string => $rule->getFromName(), $store->rulesForTags(['prensa'])));
+        self::assertSame(['Accented'], array_map(static fn (TagRule $rule): ?string => $rule->getFromName(), $store->rulesForTags(['prénsa'])));
+        self::assertFalse($store->hasOtherRule($this->rule('prénsa', 'es', 'Other', null, null, null)));
     }
 
     /**
@@ -204,7 +204,7 @@ final class TagRuleStoreTest extends MauticMysqlTestCase
         ]);
 
         $this->expectException(ConnectorConfigurationException::class);
-        $this->expectExceptionMessage('The plugin table rge_studio_missing_table is missing. Reload the plugins.');
+        $this->expectExceptionMessage('The plugin table rge_studio_missing_table is missing. Mautic creates it when the plugins are reloaded after the plugin is installed or updated.');
         (new TagRuleStore($entityManager))->checkTables();
     }
 

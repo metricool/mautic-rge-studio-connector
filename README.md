@@ -83,12 +83,13 @@ Every other setting is a Mautic parameter, set in `config/local.php`.
 The page RGE Studio tag rules, under Channels, lists the rules. The role permission RGE Studio, Tag rules gives view, create, edit, delete or full access to it.
 
 - A rule is for one design tag, in one language or in any language. It gives any of a From name, a From address, a Reply-To address and a category. Tags are compared without case, and a tag cannot hold a comma.
-- A rule applies when its tag is on the design and its language is the email language, that language without its region, or any language. For each setting, the rule with the most specific language that gives it wins.
+- A rule applies when its tag is on the design and its language is the design's language, that language without its region, or any language. For each setting, the rule with the most specific language that gives it wins. A design without a language Mautic knows gets only the rules for any language, whatever language the email already has in Mautic.
 - Settings from different tags combine. When two tags give different values for one setting, it is not set and the email is flagged.
 - The type tags `mautic-campaign` and `mautic-segment` still choose the email type. A rule may use them like any other tag.
 - A category must exist, be published and be for emails or global, or it is not set and the email is flagged.
 - The description of the email lists the rules applied.
-- The plugin keeps what the rules wrote into each email. The next export of the design replaces those values with what the rules give now, or empties them when no rule gives one, so a wrong tag fixed in RGE Studio fixes the email. A value changed by hand in Mautic stays.
+- The plugin keeps what the rules wrote into each email. The next export of the design replaces those values with what the rules give now, or empties them when no rule gives one, so a wrong tag fixed in RGE Studio fixes the email. A value changed by hand in Mautic stays, an emptied one included.
+- The plugin's tables are created when Mautic reloads its plugins after the plugin is installed or its version goes up. Mautic runs no table step on a reload at the same version.
 - An export identical to the last one changes nothing, so a rule changed later reaches an email with the next changed export of its design.
 
 ## Code checks

@@ -8,6 +8,7 @@ use Mautic\EmailBundle\Entity\Email;
 use MauticPlugin\RgeStudioConnectorBundle\Import\ConnectorConfigurationException;
 use MauticPlugin\RgeStudioConnectorBundle\Import\DesignLanguageReader;
 use MauticPlugin\RgeStudioConnectorBundle\Payload\DesignExport;
+use MauticPlugin\RgeStudioConnectorBundle\Settings\ConnectorSettings;
 
 class EmailSettingsFiller
 {
@@ -42,12 +43,14 @@ class EmailSettingsFiller
     /**
      * Set the email language from the design and fill the settings the design's tag rules give.
      *
+     * Without the rule tables no rule applies, the email says why and the import goes on.
+     *
      * @param Email                       $email    Email being saved
      * @param DesignExport                $export   Export being imported
      * @param array<string, list<string>> $problems Problems by marker kind, added to
      *
-     * @return RuleValues|null Settings the rules own in the email, with the labels of the rules applied, or null when
-     *                         the rule tables are missing
+     * @return RuleValues|null Settings to keep as the rules' last writes, with the labels of the rules applied, or null
+     *                         when the rule tables are missing
      */
     public function fill(Email $email, DesignExport $export, array &$problems): ?RuleValues
     {
@@ -56,32 +59,37 @@ class EmailSettingsFiller
             $email->setLanguage($language);
         }
 
-        $ruleValues = $this->matcher->ruleValues($export->tags, $language, $problems);
-        if (null === $ruleValues) {
+        try {
+            $this->store->checkTables();
+        } catch (ConnectorConfigurationException) {
+            $problems[ConnectorSettings::MARKER_OTHER][] = 'The tag rule tables are missing, so no tag rule was applied.';
+
             return null;
         }
 
+        $ruleValues     = $this->matcher->ruleValues($export->tags, $language, $problems);
         $emailId        = $email->getId();
         $previousValues = null === $emailId ? RuleValues::none() : $this->store->emailRuleValues((int) $emailId);
-        $ownedValues    = $this->writer->write($email, $ruleValues, $previousValues, $problems);
+        $keptValues     = $this->writer->write($email, $ruleValues, $previousValues, $problems);
 
-        return RuleValues::fromRow($ownedValues->toRow(), $ruleValues->ruleLabels);
+        return RuleValues::fromRow($keptValues->toRow(), $ruleValues->ruleLabels);
     }
 
     /**
-     * Save the settings the rules own in the saved email, so the next export of the design can replace them.
+     * Save the rules' last writes for the saved email, so the next export of the design can replace them.
      *
-     * @param Email              $email       Saved email
-     * @param RuleValues|null    $ownedValues Settings the rules own, null when the rule tables are missing
-     * @param \DateTimeImmutable $now         Current time
+     * @param Email              $email      Saved email
+     * @param RuleValues|null    $keptValues Settings to keep as the rules' last writes, null when the rule tables are
+     *                                       missing
+     * @param \DateTimeImmutable $now        Current time
      *
      * @return void
      */
-    public function saveOwnedValues(Email $email, ?RuleValues $ownedValues, \DateTimeImmutable $now): void
+    public function saveKeptValues(Email $email, ?RuleValues $keptValues, \DateTimeImmutable $now): void
     {
         $emailId = $email->getId();
-        if (null !== $ownedValues && null !== $emailId) {
-            $this->store->saveEmailRuleValues((int) $emailId, $ownedValues, $now);
+        if (null !== $keptValues && null !== $emailId) {
+            $this->store->saveEmailRuleValues((int) $emailId, $keptValues, $now);
         }
     }
 }

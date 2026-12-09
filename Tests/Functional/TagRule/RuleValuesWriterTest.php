@@ -24,18 +24,18 @@ final class RuleValuesWriterTest extends MauticMysqlTestCase
         $email    = new Email();
         $problems = $this->problems();
 
-        $ownedValues = (new RuleValuesWriter($this->em))->write($email, $this->values('Press', 'press@example.com', 'reply@example.com', $category->getId()), RuleValues::none(), $problems);
+        $keptValues = (new RuleValuesWriter($this->em))->write($email, $this->values('Press', 'press@example.com', 'reply@example.com', $category->getId()), RuleValues::none(), $problems);
 
         self::assertSame('Press', $email->getFromName());
         self::assertSame('press@example.com', $email->getFromAddress());
         self::assertSame('reply@example.com', $email->getReplyToAddress());
         self::assertSame($category, $email->getCategory());
-        self::assertSame($this->values('Press', 'press@example.com', 'reply@example.com', $category->getId())->toRow(), $ownedValues->toRow());
+        self::assertSame($this->values('Press', 'press@example.com', 'reply@example.com', $category->getId())->toRow(), $keptValues->toRow());
         self::assertSame($this->problems(), $problems);
     }
 
     /**
-     * A value changed by hand since the last export stays, and the rules no longer own it.
+     * A value changed by hand since the last export stays, and the rules' earlier value is kept for it.
      *
      * @return void
      */
@@ -47,7 +47,7 @@ final class RuleValuesWriterTest extends MauticMysqlTestCase
         $email    = $this->email('Typed in Mautic', 'press@example.com', 'typed@example.com', $hand);
         $problems = $this->problems();
 
-        $ownedValues = (new RuleValuesWriter($this->em))->write(
+        $keptValues = (new RuleValuesWriter($this->em))->write(
             $email,
             $this->values('News', 'news@example.com', 'reply@example.com', $new->getId()),
             $this->values('Press', 'press@example.com', 'reply-old@example.com', $old->getId()),
@@ -58,7 +58,33 @@ final class RuleValuesWriterTest extends MauticMysqlTestCase
         self::assertSame('news@example.com', $email->getFromAddress());
         self::assertSame('typed@example.com', $email->getReplyToAddress());
         self::assertSame($hand, $email->getCategory());
-        self::assertSame($this->values(null, 'news@example.com', null, null)->toRow(), $ownedValues->toRow());
+        self::assertSame($this->values('Press', 'news@example.com', 'reply-old@example.com', $old->getId())->toRow(), $keptValues->toRow());
+    }
+
+    /**
+     * A value emptied by hand after the rules wrote it stays empty on every later export.
+     *
+     * @return void
+     */
+    public function testEmptiedValueStaysEmpty(): void
+    {
+        $category = $this->category('Press', 'email');
+        $email    = $this->email(null, 'press@example.com', null, null);
+        $writer   = new RuleValuesWriter($this->em);
+        $rules    = $this->values('Press', 'press@example.com', 'reply@example.com', $category->getId());
+        $problems = $this->problems();
+
+        $keptValues = $writer->write($email, $rules, $rules, $problems);
+
+        self::assertNull($email->getFromName());
+        self::assertNull($email->getReplyToAddress());
+        self::assertNull($email->getCategory());
+        self::assertSame($rules->toRow(), $keptValues->toRow());
+
+        $writer->write($email, $rules, $keptValues, $problems);
+        self::assertNull($email->getFromName());
+        self::assertNull($email->getCategory());
+        self::assertSame('press@example.com', $email->getFromAddress());
     }
 
     /**
@@ -72,13 +98,13 @@ final class RuleValuesWriterTest extends MauticMysqlTestCase
         $email    = $this->email('Press', 'press@example.com', 'reply@example.com', $category);
         $problems = $this->problems();
 
-        $ownedValues = (new RuleValuesWriter($this->em))->write($email, RuleValues::none(), $this->values('Press', 'press@example.com', 'reply@example.com', $category->getId()), $problems);
+        $keptValues = (new RuleValuesWriter($this->em))->write($email, RuleValues::none(), $this->values('Press', 'press@example.com', 'reply@example.com', $category->getId()), $problems);
 
         self::assertNull($email->getFromName());
         self::assertNull($email->getFromAddress());
         self::assertNull($email->getReplyToAddress());
         self::assertNull($email->getCategory());
-        self::assertSame(RuleValues::none()->toRow(), $ownedValues->toRow());
+        self::assertSame(RuleValues::none()->toRow(), $keptValues->toRow());
     }
 
     /**
@@ -91,10 +117,10 @@ final class RuleValuesWriterTest extends MauticMysqlTestCase
         $email    = $this->email('Press', null, null, null);
         $problems = $this->problems();
 
-        $ownedValues = (new RuleValuesWriter($this->em))->write($email, $this->values('Press', null, null, null), RuleValues::none(), $problems);
+        $keptValues = (new RuleValuesWriter($this->em))->write($email, $this->values('Press', null, null, null), RuleValues::none(), $problems);
 
         self::assertSame('Press', $email->getFromName());
-        self::assertSame('Press', $ownedValues->value(RuleValues::FROM_NAME));
+        self::assertSame('Press', $keptValues->value(RuleValues::FROM_NAME));
     }
 
     /**
@@ -111,10 +137,10 @@ final class RuleValuesWriterTest extends MauticMysqlTestCase
         foreach ([999999, $unpublished->getId(), $pages->getId()] as $id) {
             $email    = new Email();
             $problems = $this->problems();
-            $ownedValues    = $writer->write($email, $this->values(null, null, null, $id), RuleValues::none(), $problems);
+            $keptValues    = $writer->write($email, $this->values(null, null, null, $id), RuleValues::none(), $problems);
 
             self::assertNull($email->getCategory());
-            self::assertNull($ownedValues->value(RuleValues::CATEGORY_ID));
+            self::assertNull($keptValues->value(RuleValues::CATEGORY_ID));
             self::assertSame(['The tag rule category '.$id.' no longer exists, is unpublished or is not for emails, so the category was not set.'], $problems[ConnectorSettings::MARKER_OTHER]);
         }
     }

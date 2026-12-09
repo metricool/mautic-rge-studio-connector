@@ -33,7 +33,8 @@ class TagRule
     /**
      * Describe the table of tag rules: the email settings an export gets for one design tag, in one language or in any.
      *
-     * The plugin reads and writes the table through DBAL. This mapping only lets Mautic create it.
+     * The tag column compares exactly, accents included, so prensa and prénsa are two tags as in the matching. The
+     * plugin reads and writes the table through DBAL. This mapping only lets Mautic create it.
      *
      * @param ORM\ClassMetadata<self> $metadata Doctrine metadata to fill
      *
@@ -45,7 +46,7 @@ class TagRule
         $builder->setTable(self::TABLE);
         $builder->addUniqueConstraint(['tag', 'lang'], 'rge_studio_tag_rule_unique');
         $builder->addId();
-        $builder->createField('tag', Types::STRING)->columnName('tag')->length(191)->build();
+        $builder->createField('tag', Types::STRING)->columnName('tag')->length(191)->option('collation', 'utf8mb4_bin')->build();
         $builder->createField('language', Types::STRING)->columnName('lang')->length(32)->build();
         $builder->createField('fromName', Types::STRING)->columnName('from_name')->length(255)->nullable()->build();
         $builder->createField('fromAddress', Types::STRING)->columnName('from_address')->length(255)->nullable()->build();

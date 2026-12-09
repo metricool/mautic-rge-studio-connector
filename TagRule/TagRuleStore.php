@@ -38,7 +38,7 @@ class TagRuleStore
             try {
                 $this->connection()->fetchOne('SELECT 1 FROM '.$table.' LIMIT 1');
             } catch (TableNotFoundException) {
-                throw new ConnectorConfigurationException('The plugin table '.$table.' is missing. Reload the plugins.');
+                throw new ConnectorConfigurationException('The plugin table '.$table.' is missing. Mautic creates it when the plugins are reloaded after the plugin is installed or updated.');
             }
         }
     }
@@ -56,9 +56,7 @@ class TagRuleStore
     }
 
     /**
-     * Rules for any of the given tags.
-     *
-     * The database compares text without case or accents, so the tags are matched again exactly here.
+     * Rules for any of the given tags, matched exactly.
      *
      * @param list<string> $tags Design tags, already in lower case
      *
@@ -76,9 +74,7 @@ class TagRuleStore
             [ArrayParameterType::STRING]
         );
 
-        $rules = array_map(static fn (array $row): TagRule => TagRule::fromRow($row), $rows);
-
-        return array_values(array_filter($rules, static fn (TagRule $rule): bool => in_array($rule->getTag(), $tags, true)));
+        return array_map(static fn (array $row): TagRule => TagRule::fromRow($row), $rows);
     }
 
     /**
