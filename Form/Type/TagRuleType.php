@@ -25,6 +25,8 @@ use Symfony\Component\Validator\Context\ExecutionContextInterface;
  */
 final class TagRuleType extends AbstractType
 {
+    private const TAG_LIMIT = 191;
+
     /**
      * Add the rule fields and the form buttons.
      *
@@ -41,7 +43,6 @@ final class TagRuleType extends AbstractType
             'attr'        => ['class' => 'form-control', 'tooltip' => 'mautic.rgestudio.tagrules.tag.help'],
             'constraints' => [
                 new NotBlank(message: 'Enter the design tag.'),
-                new Length(max: 191),
                 new Regex(pattern: '/,/', match: false, message: 'A tag cannot hold a comma, because RGE Studio separates tags with commas.'),
             ],
         ]);
@@ -72,7 +73,7 @@ final class TagRuleType extends AbstractType
     }
 
     /**
-     * Rule data class, the categories to offer, and the check that a rule gives at least one setting.
+     * Rule data class, the categories to offer, and the checks on the rule as it will be stored.
      *
      * @param OptionsResolver $resolver Options resolver
      *
@@ -83,23 +84,30 @@ final class TagRuleType extends AbstractType
         $resolver->setDefaults([
             'data_class'       => TagRule::class,
             'category_choices' => [],
-            'constraints'      => [new Callback(callback: [self::class, 'checkHasSetting'])],
+            'constraints'      => [new Callback(callback: [self::class, 'checkRule'])],
         ]);
         $resolver->setAllowedTypes('category_choices', 'array');
     }
 
     /**
-     * Report a rule that gives no setting at all.
+     * Report a rule that gives no setting at all, or whose tag, in lower case as stored, is longer than its column.
      *
      * @param mixed                     $rule    Rule from the form
      * @param ExecutionContextInterface $context Validation context
      *
      * @return void
      */
-    public static function checkHasSetting(mixed $rule, ExecutionContextInterface $context): void
+    public static function checkRule(mixed $rule, ExecutionContextInterface $context): void
     {
-        if ($rule instanceof TagRule && !$rule->hasSetting()) {
+        if (!$rule instanceof TagRule) {
+            return;
+        }
+
+        if (!$rule->hasSetting()) {
             $context->buildViolation('Give at least one setting: a From name, a From address, a Reply-To address or a category.')->addViolation();
+        }
+        if (mb_strlen($rule->getTag()) > self::TAG_LIMIT) {
+            $context->buildViolation('A tag can have at most '.self::TAG_LIMIT.' characters.')->atPath('tag')->addViolation();
         }
     }
 

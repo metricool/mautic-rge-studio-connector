@@ -122,6 +122,7 @@ final class TagRuleControllerTest extends MauticMysqlTestCase
         yield 'no setting' => [[], 'Give at least one setting'];
         yield 'no tag' => [['tag_rule[tag]' => ' ', 'tag_rule[fromName]' => 'Press'], 'Enter the design tag.'];
         yield 'comma in the tag' => [['tag_rule[tag]' => 'pr,news', 'tag_rule[fromName]' => 'Press'], 'A tag cannot hold a comma'];
+        yield 'tag too long once in lower case' => [['tag_rule[tag]' => str_repeat('İ', 191), 'tag_rule[fromName]' => 'Press'], 'A tag can have at most 191 characters.'];
         yield 'bad From address' => [['tag_rule[fromAddress]' => 'not an address'], 'This value is not a valid email address.'];
         yield 'bad Reply-To address' => [['tag_rule[replyToAddress]' => 'reply@'], 'This value is not a valid email address.'];
     }
