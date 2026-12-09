@@ -11,6 +11,7 @@ use Mautic\UserBundle\Entity\User;
 use Mautic\UserBundle\Model\UserModel;
 use MauticPlugin\RgeStudioConnectorBundle\Payload\DesignExport;
 use MauticPlugin\RgeStudioConnectorBundle\Settings\ConnectorSettings;
+use MauticPlugin\RgeStudioConnectorBundle\TagRule\EmailSettingsFiller;
 
 class EmailImporter
 {
@@ -34,6 +35,7 @@ class EmailImporter
      * @param ActAsUser              $actAs         Runs a save as the import user
      * @param LinkChecker            $links         Link address check
      * @param EntityManagerInterface $entityManager Entity manager
+     * @param EmailSettingsFiller    $filler        Sets the language and the tag rule settings
      */
     public function __construct(
         private ConnectorSettings $settings,
@@ -47,6 +49,7 @@ class EmailImporter
         private ActAsUser $actAs,
         private LinkChecker $links,
         private EntityManagerInterface $entityManager,
+        private EmailSettingsFiller $filler,
     ) {
     }
 
@@ -64,7 +67,7 @@ class EmailImporter
 
     /**
      * Check that the plugin can import: an import user, where Mautic has projects a valid project name, and the
-     * plugin's table.
+     * plugin's tables.
      *
      * @return void
      *
@@ -75,6 +78,7 @@ class EmailImporter
         $this->importUser();
         $this->project->check();
         $this->store->check();
+        $this->filler->checkTables();
     }
 
     /**
@@ -170,15 +174,17 @@ class EmailImporter
         $email->setPreheaderText(null);
         $email->setIsPublished(false);
         $this->checkLinks($html, $problems);
+        $ruleValues = $this->filler->fill($email, $export, $problems);
 
         if ('' === $export->subject) {
             $problems[ConnectorSettings::MARKER_OTHER][] = 'The design has no subject.';
         }
         $email->setSubject('' === $export->subject ? null : mb_substr($export->subject, 0, self::SUBJECT_LIMIT));
         $email->setName($this->name($export, $problems));
-        $email->setDescription($this->description($export, $problems));
+        $email->setDescription($this->description($export, $problems, $ruleValues->ruleLabels ?? []));
 
         $this->actAs->run($user, fn () => $this->emailModel->saveEntity($email, false));
+        $this->filler->saveOwnedValues($email, $ruleValues, $this->now());
 
         return new ImportResult($state, $email->getId(), $this->count($problems));
     }
@@ -394,18 +400,22 @@ class EmailImporter
     }
 
     /**
-     * Email description: where it came from, its preheader and every problem found.
+     * Email description: where it came from, its preheader, the tag rules applied and every problem found.
      *
-     * @param DesignExport                $export   Export
-     * @param array<string, list<string>> $problems Problems by marker kind
+     * @param DesignExport                $export     Export
+     * @param array<string, list<string>> $problems   Problems by marker kind
+     * @param list<string>                $ruleLabels Labels of the tag rules applied
      *
      * @return string
      */
-    private function description(DesignExport $export, array $problems): string
+    private function description(DesignExport $export, array $problems, array $ruleLabels): string
     {
         $lines = ['Imported from RGE Studio. Design '.$export->designId.('' !== $export->status ? ', status '.$export->status : '').'.'];
         if ('' !== $export->preheader) {
             $lines[] = 'Preheader: '.$export->preheader;
+        }
+        if ([] !== $ruleLabels) {
+            $lines[] = 'Tag rules applied: '.implode(', ', $ruleLabels).'.';
         }
 
         foreach ($problems as $kind => $list) {

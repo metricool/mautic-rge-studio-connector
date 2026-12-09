@@ -1,0 +1,256 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MauticPlugin\RgeStudioConnectorBundle\Tests\Functional\TagRule;
+
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\Mapping\ClassMetadata;
+use Mautic\CoreBundle\Test\MauticMysqlTestCase;
+use MauticPlugin\RgeStudioConnectorBundle\Entity\EmailRuleValues;
+use MauticPlugin\RgeStudioConnectorBundle\Entity\TagRule;
+use MauticPlugin\RgeStudioConnectorBundle\Import\ConnectorConfigurationException;
+use MauticPlugin\RgeStudioConnectorBundle\TagRule\RuleValues;
+use MauticPlugin\RgeStudioConnectorBundle\TagRule\TagRuleStore;
+use PHPUnit\Framework\Attributes\DataProvider;
+
+final class TagRuleStoreTest extends MauticMysqlTestCase
+{
+    /**
+     * A new rule is inserted with who saved it and when, then updated in place.
+     *
+     * @return void
+     */
+    public function testSaveInsertsThenUpdates(): void
+    {
+        $store = $this->store();
+        $rule  = $this->rule('pr', 'es', 'Prensa', 'prensa@example.com', null, 4);
+
+        $id = $store->saveRule($rule, 'Admin User', new \DateTimeImmutable('2026-12-09 19:30:00', new \DateTimeZone('Europe/Madrid')));
+
+        $storedRule = $store->ruleById($id);
+        self::assertNotNull($storedRule);
+        self::assertSame($id, $storedRule->getId());
+        self::assertSame('pr', $storedRule->getTag());
+        self::assertSame('es', $storedRule->getLanguage());
+        self::assertSame('Prensa', $storedRule->getFromName());
+        self::assertSame('prensa@example.com', $storedRule->getFromAddress());
+        self::assertNull($storedRule->getReplyToAddress());
+        self::assertSame(4, $storedRule->getCategoryId());
+        self::assertSame('Admin User', $storedRule->getModifiedBy());
+        self::assertSame('2026-12-09 18:30:00', $storedRule->getDateModified()?->format('Y-m-d H:i:s'));
+
+        $storedRule->setReplyToAddress('reply@example.com');
+        $storedRule->setFromName(null);
+        self::assertSame($id, $store->saveRule($storedRule, str_repeat('é', 200), new \DateTimeImmutable('2026-12-10 08:00:00', new \DateTimeZone('UTC'))));
+
+        $ruleAfterUpdate = $store->ruleById($id);
+        self::assertNotNull($ruleAfterUpdate);
+        self::assertNull($ruleAfterUpdate->getFromName());
+        self::assertSame('reply@example.com', $ruleAfterUpdate->getReplyToAddress());
+        self::assertSame(str_repeat('é', 191), $ruleAfterUpdate->getModifiedBy());
+        self::assertCount(1, $store->allRules());
+    }
+
+    /**
+     * Rules come by tag, then language, the rules for any language first.
+     *
+     * @return void
+     */
+    public function testAllRulesAreOrdered(): void
+    {
+        $store = $this->store();
+        foreach ([['pr', 'pt_BR'], ['news', ''], ['pr', ''], ['pr', 'es']] as [$tag, $language]) {
+            $store->saveRule($this->rule($tag, $language, 'Name', null, null, null), 'Admin User', new \DateTimeImmutable());
+        }
+
+        self::assertSame(['news', 'pr', 'pr (es)', 'pr (pt_BR)'], array_map(static fn (TagRule $rule): string => $rule->label(), $store->allRules()));
+    }
+
+    /**
+     * Only rules whose tag is exactly one of the given tags are returned, even where the database ignores accents.
+     *
+     * @return void
+     */
+    public function testRulesForTagsMatchExactly(): void
+    {
+        $store = $this->store();
+        foreach (['prensa', 'news', 'other'] as $tag) {
+            $store->saveRule($this->rule($tag, '', 'Name', null, null, null), 'Admin User', new \DateTimeImmutable());
+        }
+
+        self::assertSame([], $store->rulesForTags([]));
+        self::assertSame(['news', 'prensa'], array_map(static fn (TagRule $rule): string => $rule->getTag(), $store->rulesForTags(['prensa', 'news', 'missing'])));
+        self::assertSame([], $store->rulesForTags(['prénsa', 'missing']));
+
+        $store->deleteRule((int) $store->rulesForTags(['prensa'])[0]->getId());
+        $store->saveRule($this->rule('prénsa', '', 'Accented', null, null, null), 'Admin User', new \DateTimeImmutable());
+        $store->saveRule($this->rule('prensa', 'es', 'Plain', null, null, null), 'Admin User', new \DateTimeImmutable());
+
+        self::assertSame(['prensa (es)'], array_map(static fn (TagRule $rule): string => $rule->label(), $store->rulesForTags(['prensa'])));
+        self::assertSame(['prénsa'], array_map(static fn (TagRule $rule): string => $rule->label(), $store->rulesForTags(['prénsa'])));
+    }
+
+    /**
+     * Another rule with the same tag and language is found, the rule itself and other languages are not.
+     *
+     * @return void
+     */
+    public function testHasOtherRule(): void
+    {
+        $store = $this->store();
+        $id    = $store->saveRule($this->rule('pr', 'es', 'Prensa', null, null, null), 'Admin User', new \DateTimeImmutable());
+
+        self::assertTrue($store->hasOtherRule($this->rule('pr', 'es', 'Other', null, null, null)));
+        self::assertFalse($store->hasOtherRule($this->rule('pr', '', 'Other', null, null, null)));
+        self::assertFalse($store->hasOtherRule($this->rule('news', 'es', 'Other', null, null, null)));
+
+        $storedRule = $store->ruleById($id);
+        self::assertNotNull($storedRule);
+        self::assertFalse($store->hasOtherRule($storedRule));
+    }
+
+    /**
+     * The database itself rejects a second rule for the same tag and language.
+     *
+     * @return void
+     */
+    public function testDuplicateIsRejectedByTheTable(): void
+    {
+        $store = $this->store();
+        $store->saveRule($this->rule('pr', 'es', 'Prensa', null, null, null), 'Admin User', new \DateTimeImmutable());
+
+        $this->expectException(UniqueConstraintViolationException::class);
+        $store->saveRule($this->rule('pr', 'es', 'Other', null, null, null), 'Admin User', new \DateTimeImmutable());
+    }
+
+    /**
+     * Deleting removes the rule once.
+     *
+     * @return void
+     */
+    public function testDelete(): void
+    {
+        $store = $this->store();
+        $id    = $store->saveRule($this->rule('pr', '', 'Press', null, null, null), 'Admin User', new \DateTimeImmutable());
+
+        self::assertTrue($store->deleteRule($id));
+        self::assertNull($store->ruleById($id));
+        self::assertFalse($store->deleteRule($id));
+    }
+
+    /**
+     * The values written into an email are kept and replaced, and an email never written into has none.
+     *
+     * @return void
+     */
+    public function testEmailRuleValues(): void
+    {
+        $store = $this->store();
+        self::assertSame(RuleValues::none()->toRow(), $store->emailRuleValues(77)->toRow());
+
+        $store->saveEmailRuleValues(77, RuleValues::fromRow([RuleValues::FROM_NAME => 'Press', RuleValues::CATEGORY_ID => 4]), new \DateTimeImmutable('2026-12-09 19:30:00', new \DateTimeZone('Europe/Madrid')));
+        self::assertSame([
+            RuleValues::FROM_NAME        => 'Press',
+            RuleValues::FROM_ADDRESS     => null,
+            RuleValues::REPLY_TO_ADDRESS => null,
+            RuleValues::CATEGORY_ID      => 4,
+        ], $store->emailRuleValues(77)->toRow());
+
+        $store->saveEmailRuleValues(77, RuleValues::fromRow([RuleValues::REPLY_TO_ADDRESS => 'reply@example.com']), new \DateTimeImmutable('2026-12-10 08:00:00', new \DateTimeZone('UTC')));
+        self::assertSame([
+            RuleValues::FROM_NAME        => null,
+            RuleValues::FROM_ADDRESS     => null,
+            RuleValues::REPLY_TO_ADDRESS => 'reply@example.com',
+            RuleValues::CATEGORY_ID      => null,
+        ], $store->emailRuleValues(77)->toRow());
+
+        $table = $this->em->getClassMetadata(EmailRuleValues::class)->getTableName();
+        self::assertSame('2026-12-10 08:00:00', $this->em->getConnection()->fetchOne('SELECT date_modified FROM '.$table.' WHERE email_id = 77'));
+        self::assertEquals([77], $this->em->getConnection()->fetchFirstColumn('SELECT email_id FROM '.$table));
+    }
+
+    /**
+     * Both tables exist after the plugin is installed.
+     *
+     * @return void
+     */
+    public function testCheckTablesPasses(): void
+    {
+        $this->store()->checkTables();
+        $this->addToAssertionCount(1);
+    }
+
+    /**
+     * A missing table is named.
+     *
+     * @dataProvider entities
+     *
+     * @param class-string $entity Entity whose table goes missing
+     *
+     * @return void
+     */
+    #[DataProvider('entities')]
+    public function testCheckTablesNamesTheMissingTable(string $entity): void
+    {
+        $missingMetadata = new ClassMetadata($entity);
+        $missingMetadata->setPrimaryTable(['name' => 'rge_studio_missing_table']);
+        $entityManager = $this->createMock(EntityManagerInterface::class);
+        $entityManager->method('getConnection')->willReturn($this->em->getConnection());
+        $entityManager->method('getClassMetadata')->willReturnMap([
+            [TagRule::class, TagRule::class === $entity ? $missingMetadata : $this->em->getClassMetadata(TagRule::class)],
+            [EmailRuleValues::class, EmailRuleValues::class === $entity ? $missingMetadata : $this->em->getClassMetadata(EmailRuleValues::class)],
+        ]);
+
+        $this->expectException(ConnectorConfigurationException::class);
+        $this->expectExceptionMessage('The plugin table rge_studio_missing_table is missing. Reload the plugins.');
+        (new TagRuleStore($entityManager))->checkTables();
+    }
+
+    /**
+     * Entities of the two tag rule tables.
+     *
+     * @return iterable<string, array{class-string}>
+     */
+    public static function entities(): iterable
+    {
+        yield 'rules' => [TagRule::class];
+        yield 'written values' => [EmailRuleValues::class];
+    }
+
+    /**
+     * Store over the test database.
+     *
+     * @return TagRuleStore
+     */
+    private function store(): TagRuleStore
+    {
+        return new TagRuleStore($this->em);
+    }
+
+    /**
+     * One rule, not saved.
+     *
+     * @param string      $tag            Tag
+     * @param string      $language       Language, empty for any
+     * @param string|null $fromName       From name
+     * @param string|null $fromAddress    From address
+     * @param string|null $replyToAddress Reply-To address
+     * @param int|null    $categoryId     Category id
+     *
+     * @return TagRule
+     */
+    private function rule(string $tag, string $language, ?string $fromName, ?string $fromAddress, ?string $replyToAddress, ?int $categoryId): TagRule
+    {
+        $rule = new TagRule();
+        $rule->setTag($tag);
+        $rule->setLanguage($language);
+        $rule->setFromName($fromName);
+        $rule->setFromAddress($fromAddress);
+        $rule->setReplyToAddress($replyToAddress);
+        $rule->setCategoryId($categoryId);
+
+        return $rule;
+    }
+}

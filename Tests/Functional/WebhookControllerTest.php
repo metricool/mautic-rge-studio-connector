@@ -10,6 +10,8 @@ use Mautic\ProjectBundle\Entity\Project;
 use Mautic\ProjectBundle\Model\ProjectModel;
 use Mautic\UserBundle\Entity\User;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\DesignLink;
+use MauticPlugin\RgeStudioConnectorBundle\Entity\TagRule;
+use MauticPlugin\RgeStudioConnectorBundle\TagRule\TagRuleStore;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
@@ -255,6 +257,35 @@ final class WebhookControllerTest extends MauticMysqlTestCase
         self::assertStringStartsWith('[FIX UNSUBSCRIBE] ', (string) $email->getName());
         self::assertFalse($email->isPublished());
         self::assertStringContainsString('no working unsubscribe link', (string) $email->getDescription());
+    }
+
+    /**
+     * An export takes its language from the design and the settings of the tag rule for its tag.
+     *
+     * @return void
+     */
+    public function testExportGetsTheLanguageAndTheTagRuleSettings(): void
+    {
+        $rule = new TagRule();
+        $rule->setTag('press');
+        $rule->setFromName('Equipo de prensa');
+        $rule->setReplyToAddress('prensa@example.com');
+        static::getContainer()->get(TagRuleStore::class)->saveRule($rule, 'Admin User', new \DateTimeImmutable());
+
+        $this->post($this->body([
+            'html' => '<!DOCTYPE html><html lang="es-ES"><body><p><a href="{unsubscribe_url}">Baja</a></p></body></html>',
+            'tags' => ['Press'],
+        ]), self::SECRET);
+
+        $answer = $this->answer();
+        self::assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode());
+
+        $email = $this->em->getRepository(Email::class)->find($answer['emailId']);
+        self::assertInstanceOf(Email::class, $email);
+        self::assertSame('es', $email->getLanguage());
+        self::assertSame('Equipo de prensa', $email->getFromName());
+        self::assertSame('prensa@example.com', $email->getReplyToAddress());
+        self::assertStringContainsString('Tag rules applied: press.', (string) $email->getDescription());
     }
 
     /**

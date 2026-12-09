@@ -1,0 +1,134 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MauticPlugin\RgeStudioConnectorBundle\TagRule;
+
+use Doctrine\ORM\EntityManagerInterface;
+use Mautic\CategoryBundle\Entity\Category;
+use Mautic\EmailBundle\Entity\Email;
+use MauticPlugin\RgeStudioConnectorBundle\Settings\ConnectorSettings;
+
+class RuleValuesWriter
+{
+    /**
+     * Build the writer.
+     *
+     * @param EntityManagerInterface $entityManager Entity manager that loads categories
+     */
+    public function __construct(private EntityManagerInterface $entityManager)
+    {
+    }
+
+    /**
+     * Write the tag rule settings into an email and tell which settings the rules now own there.
+     *
+     * A setting is written when the email has none, when it still holds what the rules wrote last time, or when it
+     * already equals the new value. A setting the rules gave before and no longer give is emptied. A setting changed
+     * by hand in Mautic stays.
+     *
+     * @param Email                       $email          Email being saved
+     * @param RuleValues                  $ruleValues     Settings the tag rules give now
+     * @param RuleValues                  $previousValues Settings the tag rules wrote into this email last time
+     * @param array<string, list<string>> $problems       Problems by marker kind, added to
+     *
+     * @return RuleValues Settings the rules own in the email after this write
+     */
+    public function write(Email $email, RuleValues $ruleValues, RuleValues $previousValues, array &$problems): RuleValues
+    {
+        $ownedValues = RuleValues::none();
+        foreach (RuleValues::FIELDS as $field) {
+            $emailValue = $this->emailValue($email, $field);
+            $ruleValue  = $ruleValues->value($field);
+            if (null !== $emailValue && $emailValue !== $previousValues->value($field) && $emailValue !== $ruleValue) {
+                continue;
+            }
+
+            $ownedValues = $ownedValues->with($field, $this->setEmailValue($email, $field, $ruleValue, $problems));
+        }
+
+        return $ownedValues;
+    }
+
+    /**
+     * Current value of one setting of the email, cleaned like rule values.
+     *
+     * @param Email  $email Email
+     * @param string $field One of the RuleValues::FIELDS constants
+     *
+     * @return string|int|null
+     */
+    private function emailValue(Email $email, string $field): string|int|null
+    {
+        $value = match ($field) {
+            RuleValues::FROM_NAME        => $email->getFromName(),
+            RuleValues::FROM_ADDRESS     => $email->getFromAddress(),
+            RuleValues::REPLY_TO_ADDRESS => $email->getReplyToAddress(),
+            default                      => $email->getCategory()?->getId(),
+        };
+
+        return RuleValues::none()->with($field, is_scalar($value) ? $value : null)->value($field);
+    }
+
+    /**
+     * Set one setting of the email and return the value it now has.
+     *
+     * A category that no longer exists, is unpublished or is not for emails is not set and is reported.
+     *
+     * @param Email                       $email    Email
+     * @param string                      $field    One of the RuleValues::FIELDS constants
+     * @param string|int|null             $value    Value to set, null to empty the setting
+     * @param array<string, list<string>> $problems Problems by marker kind, added to
+     *
+     * @return string|int|null
+     */
+    private function setEmailValue(Email $email, string $field, string|int|null $value, array &$problems): string|int|null
+    {
+        if (RuleValues::CATEGORY_ID === $field) {
+            return $this->setCategory($email, $value, $problems);
+        }
+
+        $text = null === $value ? null : (string) $value;
+        match ($field) {
+            RuleValues::FROM_NAME    => $email->setFromName($text),
+            RuleValues::FROM_ADDRESS => $email->setFromAddress($text),
+            default                  => $email->setReplyToAddress($text),
+        };
+
+        return $text;
+    }
+
+    /**
+     * Set the email's category from its id and return the id it now has.
+     *
+     * @param Email                       $email      Email
+     * @param string|int|null             $categoryId Category id, null for none
+     * @param array<string, list<string>> $problems   Problems by marker kind, added to
+     *
+     * @return int|null
+     */
+    private function setCategory(Email $email, string|int|null $categoryId, array &$problems): ?int
+    {
+        $category = null === $categoryId ? null : $this->entityManager->find(Category::class, (int) $categoryId);
+        if (null !== $categoryId && !$this->isEmailCategory($category)) {
+            $problems[ConnectorSettings::MARKER_OTHER][] = 'The tag rule category '.$categoryId.' no longer exists, is unpublished or is not for emails, so the category was not set.';
+            $category = null;
+        }
+
+        $email->setCategory($category);
+
+        return $category?->getId();
+    }
+
+    /**
+     * Whether the category exists, is published and is offered for emails.
+     *
+     * @param Category|null $category Category loaded by id
+     *
+     * @return bool
+     */
+    private function isEmailCategory(?Category $category): bool
+    {
+        return $category instanceof Category && $category->getIsPublished() && in_array($category->getBundle(), ['email', 'global'], true);
+    }
+}

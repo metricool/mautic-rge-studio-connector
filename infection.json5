@@ -5,9 +5,12 @@
             "Controller",
             "Entity",
             "EventListener",
+            "Form",
             "Import",
             "Payload",
-            "Settings"
+            "Security",
+            "Settings",
+            "TagRule"
         ]
     },
     "phpUnit": {

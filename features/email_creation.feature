@@ -43,7 +43,7 @@ Feature: An export becomes a Mautic email
     Then the email name is 190 characters long
     And the email subject is 190 characters long
 
-  Scenario: The email has no category
+  Scenario: Without a tag rule the email has no category
     When RGE Studio sends the design with the secret "current-secret"
     Then the email has no category
 
