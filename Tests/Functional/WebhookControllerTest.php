@@ -270,7 +270,7 @@ final class WebhookControllerTest extends MauticMysqlTestCase
         $rule->setTag('press');
         $rule->setFromName('Equipo de prensa');
         $rule->setReplyToAddress('prensa@example.com');
-        static::getContainer()->get(TagRuleStore::class)->saveRule($rule, 'Admin User', new \DateTimeImmutable());
+        static::getContainer()->get(TagRuleStore::class)->insertRule($rule, 'Admin User', new \DateTimeImmutable());
 
         $this->post($this->body([
             'html' => '<!DOCTYPE html><html lang="es-ES"><body><p><a href="{unsubscribe_url}">Baja</a></p></body></html>',

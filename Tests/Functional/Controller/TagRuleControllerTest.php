@@ -134,7 +134,7 @@ final class TagRuleControllerTest extends MauticMysqlTestCase
      */
     public function testDuplicateIsRejected(): void
     {
-        $this->store()->saveRule($this->rule('pr', 'es', 'Prensa'), 'Admin User', new \DateTimeImmutable());
+        $this->store()->insertRule($this->rule('pr', 'es', 'Prensa'), 'Admin User', new \DateTimeImmutable());
 
         $this->submit(self::NEW, ['tag_rule[tag]' => 'PR', 'tag_rule[language]' => 'es', 'tag_rule[fromName]' => 'Other']);
         self::assertStringContainsString('There is already a rule for this tag and language.', (string) $this->client->getResponse()->getContent());
@@ -151,7 +151,7 @@ final class TagRuleControllerTest extends MauticMysqlTestCase
      */
     public function testEditRule(): void
     {
-        $id = $this->store()->saveRule($this->rule('pr', '', 'Press'), 'Someone', new \DateTimeImmutable());
+        $id = $this->store()->insertRule($this->rule('pr', '', 'Press'), 'Someone', new \DateTimeImmutable());
 
         $crawler = $this->client->request('GET', '/s/rge-studio/tag-rules/edit/'.$id);
         self::assertSame('Press', $crawler->filter('#tag_rule_fromName')->attr('value'));
@@ -166,6 +166,40 @@ final class TagRuleControllerTest extends MauticMysqlTestCase
         self::assertSame('Press office', $rule->getFromName());
         self::assertSame('office@example.com', $rule->getReplyToAddress());
         self::assertCount(1, $this->store()->allRules());
+    }
+
+    /**
+     * A rule deleted while its form was open is not created again, and the form says why.
+     *
+     * @return void
+     */
+    public function testRuleDeletedWhileOpenIsNotSaved(): void
+    {
+        $id      = $this->store()->insertRule($this->rule('pr', '', 'Press'), 'Admin User', new \DateTimeImmutable());
+        $crawler = $this->client->request('GET', '/s/rge-studio/tag-rules/edit/'.$id);
+        $form    = $crawler->filter('button[name="tag_rule[buttons][save]"]')->form();
+        $form->setValues(['tag_rule[fromName]' => 'Press office']);
+
+        static::getContainer()->set(TagRuleStore::class, new class($this->em) extends TagRuleStore {
+            /**
+             * Answer as if another user deleted the rule just before this update.
+             *
+             * @param TagRule            $rule     Rule to update
+             * @param string             $userName Name of the Mautic user saving it
+             * @param \DateTimeImmutable $now      Current time
+             *
+             * @return bool
+             */
+            public function updateRule(TagRule $rule, string $userName, \DateTimeImmutable $now): bool
+            {
+                return false;
+            }
+        });
+        $this->client->submit($form);
+
+        self::assertStringContainsString('This rule was deleted while the form was open, so it was not saved.', (string) $this->client->getResponse()->getContent());
+        self::assertStringNotContainsString('Tag rule pr saved.', (string) $this->client->getResponse()->getContent());
+        self::assertSame('Press', $this->store()->ruleById($id)?->getFromName());
     }
 
     /**
@@ -204,7 +238,7 @@ final class TagRuleControllerTest extends MauticMysqlTestCase
      */
     public function testDeleteNeedsAnAjaxPost(): void
     {
-        $id  = $this->store()->saveRule($this->rule('pr', '', 'Press'), 'Admin User', new \DateTimeImmutable());
+        $id  = $this->store()->insertRule($this->rule('pr', '', 'Press'), 'Admin User', new \DateTimeImmutable());
         $url = '/s/rge-studio/tag-rules/delete/'.$id;
 
         $this->client->request('GET', $url);

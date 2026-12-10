@@ -194,7 +194,8 @@ final class TagRuleController extends AbstractFormController
     }
 
     /**
-     * Save a valid rule, or add an error to the form when another rule has the same tag and language.
+     * Save a valid rule, or add an error to the form when another rule has the same tag and language, or when the rule
+     * was deleted while the form was open.
      *
      * @param FormInterface<TagRule> $form  Rule form
      * @param TagRule                $rule  Rule to save
@@ -204,16 +205,25 @@ final class TagRuleController extends AbstractFormController
      */
     private function saveRule(FormInterface $form, TagRule $rule, TagRuleStore $store): bool
     {
+        $error = 'mautic.rgestudio.tagrules.duplicate';
         try {
             if (!$store->hasOtherRule($rule)) {
-                $store->saveRule($rule, (string) $this->user?->getName(), new \DateTimeImmutable('now', new \DateTimeZone('UTC')));
+                $userName = (string) $this->user?->getName();
+                $now      = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+                if (null === $rule->getId()) {
+                    $store->insertRule($rule, $userName, $now);
 
-                return true;
+                    return true;
+                }
+                if ($store->updateRule($rule, $userName, $now)) {
+                    return true;
+                }
+                $error = 'mautic.rgestudio.tagrules.deleted_meanwhile';
             }
         } catch (UniqueConstraintViolationException) {
         }
 
-        $form->addError(new FormError($this->translator->trans('mautic.rgestudio.tagrules.duplicate')));
+        $form->addError(new FormError($this->translator->trans($error)));
 
         return false;
     }

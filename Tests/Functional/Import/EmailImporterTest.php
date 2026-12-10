@@ -953,8 +953,8 @@ final class EmailImporterTest extends MauticMysqlTestCase
     {
         $category = $this->category('Press');
         $store    = new TagRuleStore($this->em);
-        $store->saveRule($this->rule('pr', '', 'Press team', 'press@example.com', 'reply@example.com', $category->getId()), 'Admin User', new \DateTimeImmutable());
-        $store->saveRule($this->rule('pr', 'es', 'Equipo de prensa', null, null, null), 'Admin User', new \DateTimeImmutable());
+        $store->insertRule($this->rule('pr', '', 'Press team', 'press@example.com', 'reply@example.com', $category->getId()), 'Admin User', new \DateTimeImmutable());
+        $store->insertRule($this->rule('pr', 'es', 'Equipo de prensa', null, null, null), 'Admin User', new \DateTimeImmutable());
 
         $result = $this->importer()->import($this->export([
             'html' => '<html lang="es"><body>'.self::WORKING.'</body></html>',
@@ -985,8 +985,8 @@ final class EmailImporterTest extends MauticMysqlTestCase
     {
         $category = $this->category('Press');
         $store    = new TagRuleStore($this->em);
-        $store->saveRule($this->rule('pr', '', 'Press team', 'press@example.com', 'reply@example.com', $category->getId()), 'Admin User', new \DateTimeImmutable());
-        $store->saveRule($this->rule('news', '', 'Newsletter', null, null, null), 'Admin User', new \DateTimeImmutable());
+        $store->insertRule($this->rule('pr', '', 'Press team', 'press@example.com', 'reply@example.com', $category->getId()), 'Admin User', new \DateTimeImmutable());
+        $store->insertRule($this->rule('news', '', 'Newsletter', null, null, null), 'Admin User', new \DateTimeImmutable());
 
         $first = $this->importer()->import($this->export(['tags' => ['pr']]), microtime(true));
         $email = $this->email($first);
@@ -1020,8 +1020,8 @@ final class EmailImporterTest extends MauticMysqlTestCase
     public function testDisagreeingTagsAreFlagged(): void
     {
         $store = new TagRuleStore($this->em);
-        $store->saveRule($this->rule('pr', '', 'Press team', null, null, null), 'Admin User', new \DateTimeImmutable());
-        $store->saveRule($this->rule('news', '', 'Newsletter', null, null, null), 'Admin User', new \DateTimeImmutable());
+        $store->insertRule($this->rule('pr', '', 'Press team', null, null, null), 'Admin User', new \DateTimeImmutable());
+        $store->insertRule($this->rule('news', '', 'Newsletter', null, null, null), 'Admin User', new \DateTimeImmutable());
 
         $result = $this->importer()->import($this->export(['tags' => ['pr', 'news']]), microtime(true));
 

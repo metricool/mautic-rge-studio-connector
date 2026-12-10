@@ -27,7 +27,7 @@ final class TagRuleStoreTest extends MauticMysqlTestCase
         $store = $this->store();
         $rule  = $this->rule('pr', 'es', 'Prensa', 'prensa@example.com', null, 4);
 
-        $id = $store->saveRule($rule, 'Admin User', new \DateTimeImmutable('2026-12-09 19:30:00', new \DateTimeZone('Europe/Madrid')));
+        $id = $store->insertRule($rule, 'Admin User', new \DateTimeImmutable('2026-12-09 19:30:00', new \DateTimeZone('Europe/Madrid')));
 
         $storedRule = $store->ruleById($id);
         self::assertNotNull($storedRule);
@@ -43,7 +43,7 @@ final class TagRuleStoreTest extends MauticMysqlTestCase
 
         $storedRule->setReplyToAddress('reply@example.com');
         $storedRule->setFromName(null);
-        self::assertSame($id, $store->saveRule($storedRule, str_repeat('é', 200), new \DateTimeImmutable('2026-12-10 08:00:00', new \DateTimeZone('UTC'))));
+        self::assertTrue($store->updateRule($storedRule, str_repeat('é', 200), new \DateTimeImmutable('2026-12-10 08:00:00', new \DateTimeZone('UTC'))));
 
         $ruleAfterUpdate = $store->ruleById($id);
         self::assertNotNull($ruleAfterUpdate);
@@ -51,6 +51,26 @@ final class TagRuleStoreTest extends MauticMysqlTestCase
         self::assertSame('reply@example.com', $ruleAfterUpdate->getReplyToAddress());
         self::assertSame(str_repeat('é', 191), $ruleAfterUpdate->getModifiedBy());
         self::assertCount(1, $store->allRules());
+    }
+
+    /**
+     * An update that changes nothing still finds its rule, and an update of a rule deleted meanwhile says so.
+     *
+     * @return void
+     */
+    public function testUpdateOfAnUnchangedOrDeletedRule(): void
+    {
+        $store = $this->store();
+        $now   = new \DateTimeImmutable('2026-12-10 08:00:00', new \DateTimeZone('UTC'));
+        $id    = $store->insertRule($this->rule('pr', '', 'Press', null, null, null), 'Admin User', $now);
+        $rule  = $store->ruleById($id);
+        self::assertNotNull($rule);
+
+        self::assertTrue($store->updateRule($rule, 'Admin User', $now));
+
+        $store->deleteRule($id);
+        self::assertFalse($store->updateRule($rule, 'Admin User', $now));
+        self::assertSame([], $store->allRules());
     }
 
     /**
@@ -62,7 +82,7 @@ final class TagRuleStoreTest extends MauticMysqlTestCase
     {
         $store = $this->store();
         foreach ([['pr', 'pt_BR'], ['news', ''], ['pr', ''], ['pr', 'es']] as [$tag, $language]) {
-            $store->saveRule($this->rule($tag, $language, 'Name', null, null, null), 'Admin User', new \DateTimeImmutable());
+            $store->insertRule($this->rule($tag, $language, 'Name', null, null, null), 'Admin User', new \DateTimeImmutable());
         }
 
         self::assertSame(['news', 'pr', 'pr (es)', 'pr (pt_BR)'], array_map(static fn (TagRule $rule): string => $rule->label(), $store->allRules()));
@@ -78,14 +98,14 @@ final class TagRuleStoreTest extends MauticMysqlTestCase
     {
         $store = $this->store();
         foreach (['prensa', 'news', 'other'] as $tag) {
-            $store->saveRule($this->rule($tag, '', 'Name', null, null, null), 'Admin User', new \DateTimeImmutable());
+            $store->insertRule($this->rule($tag, '', 'Name', null, null, null), 'Admin User', new \DateTimeImmutable());
         }
 
         self::assertSame([], $store->rulesForTags([]));
         self::assertSame(['news', 'prensa'], array_map(static fn (TagRule $rule): string => $rule->getTag(), $store->rulesForTags(['prensa', 'news', 'missing'])));
         self::assertSame([], $store->rulesForTags(['prénsa', 'missing']));
 
-        $store->saveRule($this->rule('prénsa', '', 'Accented', null, null, null), 'Admin User', new \DateTimeImmutable());
+        $store->insertRule($this->rule('prénsa', '', 'Accented', null, null, null), 'Admin User', new \DateTimeImmutable());
 
         self::assertSame(['Name'], array_map(static fn (TagRule $rule): ?string => $rule->getFromName(), $store->rulesForTags(['prensa'])));
         self::assertSame(['Accented'], array_map(static fn (TagRule $rule): ?string => $rule->getFromName(), $store->rulesForTags(['prénsa'])));
@@ -100,7 +120,7 @@ final class TagRuleStoreTest extends MauticMysqlTestCase
     public function testHasOtherRule(): void
     {
         $store = $this->store();
-        $id    = $store->saveRule($this->rule('pr', 'es', 'Prensa', null, null, null), 'Admin User', new \DateTimeImmutable());
+        $id    = $store->insertRule($this->rule('pr', 'es', 'Prensa', null, null, null), 'Admin User', new \DateTimeImmutable());
 
         self::assertTrue($store->hasOtherRule($this->rule('pr', 'es', 'Other', null, null, null)));
         self::assertFalse($store->hasOtherRule($this->rule('pr', '', 'Other', null, null, null)));
@@ -119,10 +139,10 @@ final class TagRuleStoreTest extends MauticMysqlTestCase
     public function testDuplicateIsRejectedByTheTable(): void
     {
         $store = $this->store();
-        $store->saveRule($this->rule('pr', 'es', 'Prensa', null, null, null), 'Admin User', new \DateTimeImmutable());
+        $store->insertRule($this->rule('pr', 'es', 'Prensa', null, null, null), 'Admin User', new \DateTimeImmutable());
 
         $this->expectException(UniqueConstraintViolationException::class);
-        $store->saveRule($this->rule('pr', 'es', 'Other', null, null, null), 'Admin User', new \DateTimeImmutable());
+        $store->insertRule($this->rule('pr', 'es', 'Other', null, null, null), 'Admin User', new \DateTimeImmutable());
     }
 
     /**
@@ -133,7 +153,7 @@ final class TagRuleStoreTest extends MauticMysqlTestCase
     public function testDelete(): void
     {
         $store = $this->store();
-        $id    = $store->saveRule($this->rule('pr', '', 'Press', null, null, null), 'Admin User', new \DateTimeImmutable());
+        $id    = $store->insertRule($this->rule('pr', '', 'Press', null, null, null), 'Admin User', new \DateTimeImmutable());
 
         self::assertTrue($store->deleteRule($id));
         self::assertNull($store->ruleById($id));

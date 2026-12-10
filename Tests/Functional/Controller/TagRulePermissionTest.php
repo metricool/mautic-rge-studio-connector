@@ -137,6 +137,6 @@ final class TagRulePermissionTest extends MauticMysqlTestCase
         $rule->setTag('pr');
         $rule->setFromName('Press');
 
-        return (new TagRuleStore($this->em))->saveRule($rule, 'Admin User', new \DateTimeImmutable());
+        return (new TagRuleStore($this->em))->insertRule($rule, 'Admin User', new \DateTimeImmutable());
     }
 }

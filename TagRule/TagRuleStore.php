@@ -110,37 +110,36 @@ class TagRuleStore
     }
 
     /**
-     * Insert a new rule or update an existing one.
+     * Insert a new rule.
      *
-     * @param TagRule            $rule     Rule to save
+     * @param TagRule            $rule     Rule to insert
      * @param string             $userName Name of the Mautic user saving it
      * @param \DateTimeImmutable $now      Current time
      *
-     * @return int Id of the saved rule
+     * @return int Id of the new rule
      */
-    public function saveRule(TagRule $rule, string $userName, \DateTimeImmutable $now): int
+    public function insertRule(TagRule $rule, string $userName, \DateTimeImmutable $now): int
     {
-        $row = [
-            'tag'              => $rule->getTag(),
-            'lang'             => $rule->getLanguage(),
-            'from_name'        => $rule->getFromName(),
-            'from_address'     => $rule->getFromAddress(),
-            'reply_to_address' => $rule->getReplyToAddress(),
-            'category_id'      => $rule->getCategoryId(),
-            'date_modified'    => $now->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
-            'modified_by'      => mb_substr($userName, 0, 191),
-        ];
-
-        $id = $rule->getId();
-        if (null !== $id) {
-            $this->connection()->update($this->rulesTable(), $row, ['id' => $id]);
-
-            return $id;
-        }
-
-        $this->connection()->insert($this->rulesTable(), $row);
+        $this->connection()->insert($this->rulesTable(), $this->ruleRow($rule, $userName, $now));
 
         return (int) $this->connection()->lastInsertId();
+    }
+
+    /**
+     * Update an existing rule.
+     *
+     * @param TagRule            $rule     Rule to update, with its id
+     * @param string             $userName Name of the Mautic user saving it
+     * @param \DateTimeImmutable $now      Current time
+     *
+     * @return bool Whether the rule still exists, false when it was deleted meanwhile
+     */
+    public function updateRule(TagRule $rule, string $userName, \DateTimeImmutable $now): bool
+    {
+        $id          = (int) $rule->getId();
+        $changedRows = $this->connection()->update($this->rulesTable(), $this->ruleRow($rule, $userName, $now), ['id' => $id]);
+
+        return (int) $changedRows > 0 || false !== $this->connection()->fetchOne('SELECT 1 FROM '.$this->rulesTable().' WHERE id = ?', [$id]);
     }
 
     /**
@@ -197,6 +196,29 @@ class TagRuleStore
                 $now->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
             ]
         );
+    }
+
+    /**
+     * Columns of a rule as stored, with who saved it and when.
+     *
+     * @param TagRule            $rule     Rule
+     * @param string             $userName Name of the Mautic user saving it, cut to its column
+     * @param \DateTimeImmutable $now      Current time
+     *
+     * @return array<string, string|int|null>
+     */
+    private function ruleRow(TagRule $rule, string $userName, \DateTimeImmutable $now): array
+    {
+        return [
+            'tag'              => $rule->getTag(),
+            'lang'             => $rule->getLanguage(),
+            'from_name'        => $rule->getFromName(),
+            'from_address'     => $rule->getFromAddress(),
+            'reply_to_address' => $rule->getReplyToAddress(),
+            'category_id'      => $rule->getCategoryId(),
+            'date_modified'    => $now->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
+            'modified_by'      => mb_substr($userName, 0, 191),
+        ];
     }
 
     /**
