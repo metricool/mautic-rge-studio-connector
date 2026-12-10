@@ -85,6 +85,17 @@ final class RuleValuesWriterTest extends MauticMysqlTestCase
         self::assertNull($email->getFromName());
         self::assertNull($email->getCategory());
         self::assertSame('press@example.com', $email->getFromAddress());
+
+        $withoutRule = $writer->write($email, RuleValues::none(), $keptValues, $problems);
+        self::assertNull($email->getFromAddress());
+        self::assertSame('Press', $withoutRule->value(RuleValues::FROM_NAME));
+        self::assertSame($category->getId(), $withoutRule->value(RuleValues::CATEGORY_ID));
+        self::assertNull($withoutRule->value(RuleValues::FROM_ADDRESS));
+
+        $writer->write($email, $rules, $withoutRule, $problems);
+        self::assertNull($email->getFromName());
+        self::assertNull($email->getCategory());
+        self::assertSame('press@example.com', $email->getFromAddress());
     }
 
     /**

@@ -23,10 +23,10 @@ class RuleValuesWriter
     /**
      * Write the tag rule settings into an email and tell what to keep as the rules' last writes.
      *
-     * A setting is written when it still holds what the rules wrote last time, empty when they wrote nothing, or when
-     * it already equals the new value. A setting the rules gave before and no longer give is emptied. A setting
-     * changed by hand in Mautic, emptied included, stays, and the rules' earlier value is kept for it, so the hand
-     * change keeps winning on later exports.
+     * A setting is written when it still holds what the rules wrote last time, empty when they wrote nothing. A
+     * setting the rules gave before and no longer give is emptied. A setting changed by hand in Mautic, emptied
+     * included, stays, and the rules' earlier value is kept for it, so the hand change keeps winning on every later
+     * export, with or without a matching rule. A hand value equal to the new rule value becomes the rules' again.
      *
      * @param Email                       $email          Email being saved
      * @param RuleValues                  $ruleValues     Settings the tag rules give now
@@ -42,7 +42,7 @@ class RuleValuesWriter
             $emailValue    = $this->emailValue($email, $field);
             $ruleValue     = $ruleValues->value($field);
             $previousValue = $previousValues->value($field);
-            if ($emailValue !== $previousValue && $emailValue !== $ruleValue) {
+            if ($emailValue !== $previousValue && (null === $emailValue || $emailValue !== $ruleValue)) {
                 $keptValues = $keptValues->with($field, $previousValue);
                 continue;
             }
