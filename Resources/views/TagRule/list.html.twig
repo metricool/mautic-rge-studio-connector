@@ -1,0 +1,72 @@
+{% extends '@MauticCore/Default/content.html.twig' %}
+{% block mauticContent %}rgeStudioTagRules{% endblock %}
+{% block headerTitle %}{% trans %}mautic.rgestudio.tagrules.header{% endtrans %}{% endblock %}
+
+{% block actions %}
+    {% if canCreate %}
+        <a class="btn btn-primary" href="{{ path('rge_studio_connector_tag_rule_new') }}" data-toggle="ajax" id="rge-tag-rule-new">
+            <span>{% trans %}mautic.rgestudio.tagrules.new{% endtrans %}</span>
+        </a>
+    {% endif %}
+{% endblock %}
+
+{% block content %}
+    <div class="panel panel-default pa-md" id="rge-tag-rules">
+        <p class="text-muted">{% trans %}mautic.rgestudio.tagrules.help{% endtrans %}</p>
+        {% if rules is empty %}
+            <p id="rge-tag-rules-empty">{% trans %}mautic.rgestudio.tagrules.empty{% endtrans %}</p>
+        {% else %}
+            <div class="table-responsive">
+                <table class="table table-hover" id="rge-tag-rules-table">
+                    <thead>
+                    <tr>
+                        <th>{% trans %}mautic.rgestudio.tagrules.tag{% endtrans %}</th>
+                        <th>{% trans %}mautic.rgestudio.tagrules.language{% endtrans %}</th>
+                        <th>{% trans %}mautic.rgestudio.tagrules.from_name{% endtrans %}</th>
+                        <th>{% trans %}mautic.rgestudio.tagrules.from_address{% endtrans %}</th>
+                        <th>{% trans %}mautic.rgestudio.tagrules.reply_to_address{% endtrans %}</th>
+                        <th>{% trans %}mautic.rgestudio.tagrules.category{% endtrans %}</th>
+                        <th>{% trans %}mautic.rgestudio.tagrules.changed{% endtrans %}</th>
+                        <th></th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    {% for rule in rules %}
+                        <tr id="rge-tag-rule-{{ rule.id }}">
+                            <td>{{ rule.tag }}</td>
+                            <td>{{ rule.language is empty ? 'mautic.rgestudio.tagrules.language.any'|trans : rule.language }}</td>
+                            <td>{{ rule.fromName }}</td>
+                            <td>{{ rule.fromAddress }}</td>
+                            <td>{{ rule.replyToAddress }}</td>
+                            <td>
+                                {% if rule.categoryId is not null %}
+                                    {{ categories[rule.categoryId] ?? 'mautic.rgestudio.tagrules.category.missing'|trans({'%id%': rule.categoryId}) }}
+                                {% endif %}
+                            </td>
+                            <td>
+                                {{ rule.modifiedBy }}
+                                {% if rule.dateModified is not null %}<br><small>{{ rule.dateModified|date('Y-m-d H:i') }} UTC</small>{% endif %}
+                            </td>
+                            <td class="text-right">
+                                {% if canEdit %}
+                                    <a class="btn btn-default btn-sm" href="{{ path('rge_studio_connector_tag_rule_edit', {'objectId': rule.id}) }}" data-toggle="ajax">
+                                        {% trans %}mautic.core.form.edit{% endtrans %}
+                                    </a>
+                                {% endif %}
+                                {% if canDelete %}
+                                    {{ include('@MauticCore/Helper/confirm.html.twig', {
+                                        'message': 'mautic.rgestudio.tagrules.delete_confirm'|trans({'%rule%': rule.label}),
+                                        'confirmAction': path('rge_studio_connector_tag_rule_delete', {'objectId': rule.id}),
+                                        'template': 'delete',
+                                        'btnClass': 'btn btn-default btn-sm',
+                                    }) }}
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
+    </div>
+{% endblock %}

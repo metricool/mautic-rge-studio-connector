@@ -9,6 +9,7 @@ use Doctrine\ORM\Mapping\ClassMetadata;
 use Doctrine\Persistence\ManagerRegistry;
 use Mautic\CampaignBundle\Entity\Campaign;
 use Mautic\CampaignBundle\Entity\Event;
+use Mautic\CategoryBundle\Entity\Category;
 use Mautic\CoreBundle\Helper\PathsHelper;
 use Mautic\CoreBundle\Test\MauticMysqlTestCase;
 use Mautic\EmailBundle\Entity\Email;
@@ -22,9 +23,12 @@ use Mautic\UserBundle\Entity\User;
 use Mautic\UserBundle\Model\UserModel;
 use Mautic\UserBundle\Security\DummyToken;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\DesignLink;
+use MauticPlugin\RgeStudioConnectorBundle\Entity\EmailRuleValues;
+use MauticPlugin\RgeStudioConnectorBundle\Entity\TagRule;
 use MauticPlugin\RgeStudioConnectorBundle\Import\ActAsUser;
 use MauticPlugin\RgeStudioConnectorBundle\Import\Claim;
 use MauticPlugin\RgeStudioConnectorBundle\Import\ConnectorConfigurationException;
+use MauticPlugin\RgeStudioConnectorBundle\Import\DesignLanguageReader;
 use MauticPlugin\RgeStudioConnectorBundle\Import\DesignLinkStore;
 use MauticPlugin\RgeStudioConnectorBundle\Import\EmailImporter;
 use MauticPlugin\RgeStudioConnectorBundle\Import\EmailUsage;
@@ -40,6 +44,12 @@ use MauticPlugin\RgeStudioConnectorBundle\Import\NoImportProject;
 use MauticPlugin\RgeStudioConnectorBundle\Import\UnsubscribeLinkChecker;
 use MauticPlugin\RgeStudioConnectorBundle\Payload\DesignExport;
 use MauticPlugin\RgeStudioConnectorBundle\Payload\DesignExportParser;
+use MauticPlugin\RgeStudioConnectorBundle\Settings\ConnectorSettings;
+use MauticPlugin\RgeStudioConnectorBundle\TagRule\EmailSettingsFiller;
+use MauticPlugin\RgeStudioConnectorBundle\TagRule\RuleValues;
+use MauticPlugin\RgeStudioConnectorBundle\TagRule\RuleValuesWriter;
+use MauticPlugin\RgeStudioConnectorBundle\TagRule\TagRuleMatcher;
+use MauticPlugin\RgeStudioConnectorBundle\TagRule\TagRuleStore;
 use MauticPlugin\RgeStudioConnectorBundle\Tests\Unit\SettingsStub;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpClient\MockHttpClient;
@@ -855,14 +865,15 @@ final class EmailImporterTest extends MauticMysqlTestCase
     /**
      * Importer over the test database, with images answered by a mock client.
      *
-     * @param array<string, mixed> $parameters Settings to change
-     * @param ImportProject|null   $project    Import project handler, by default the one for this Mautic
-     * @param DesignLinkStore|null $store      Design store, by default the container's
-     * @param ImageImporter|null   $images     Image importer, by default one over a mock client
+     * @param array<string, mixed>     $parameters Settings to change
+     * @param ImportProject|null       $project    Import project handler, by default the one for this Mautic
+     * @param DesignLinkStore|null     $store      Design store, by default the container's
+     * @param ImageImporter|null       $images     Image importer, by default one over a mock client
+     * @param EmailSettingsFiller|null $filler     Language and tag rule filler, by default one over the test database
      *
      * @return EmailImporter
      */
-    private function importer(array $parameters = [], ?ImportProject $project = null, ?DesignLinkStore $store = null, ?ImageImporter $images = null): EmailImporter
+    private function importer(array $parameters = [], ?ImportProject $project = null, ?DesignLinkStore $store = null, ?ImageImporter $images = null, ?EmailSettingsFiller $filler = null): EmailImporter
     {
         $container = static::getContainer();
         $settings  = SettingsStub::create(array_merge(['rge_studio_connector_user_id' => 1], $parameters));
@@ -883,7 +894,210 @@ final class EmailImporterTest extends MauticMysqlTestCase
             $actAs,
             new LinkChecker(),
             $this->em,
+            $filler ?? $this->filler($settings),
         );
+    }
+
+    /**
+     * Language and tag rule filler over the given settings.
+     *
+     * @param ConnectorSettings $settings Plugin settings
+     *
+     * @return EmailSettingsFiller
+     */
+    private function filler(ConnectorSettings $settings): EmailSettingsFiller
+    {
+        $store = new TagRuleStore($this->em);
+
+        return new EmailSettingsFiller(new DesignLanguageReader($settings), new TagRuleMatcher($store, $settings), new RuleValuesWriter($this->em), $store);
+    }
+
+    /**
+     * The email language follows the design's Language setting on create and on update.
+     *
+     * @return void
+     */
+    public function testLanguageFollowsTheDesign(): void
+    {
+        $first = $this->importer()->import($this->export(['html' => '<html lang="es-ES"><body>'.self::WORKING.'</body></html>']), microtime(true));
+        self::assertSame('es', $this->email($first)->getLanguage());
+        self::assertSame(0, $first->problems);
+
+        $second = $this->importer()->import($this->export(['html' => '<html lang="pt-BR"><body>'.self::WORKING.'</body></html>', 'subject' => 'Nova oferta']), microtime(true));
+        self::assertSame(ImportResult::UPDATED, $second->state);
+        self::assertSame('pt_BR', $this->email($second)->getLanguage());
+    }
+
+    /**
+     * A language Mautic does not know leaves the language as it is and flags the email.
+     *
+     * @return void
+     */
+    public function testUnknownLanguageIsFlagged(): void
+    {
+        $result = $this->importer()->import($this->export(['html' => '<html lang="xx"><body>'.self::WORKING.'</body></html>']), microtime(true));
+
+        $email = $this->email($result);
+        self::assertSame('en', $email->getLanguage());
+        self::assertSame('[FIX EMAIL] Spring offer', $email->getName());
+        self::assertStringContainsString('[FIX EMAIL] The design language "xx" is not a language Mautic knows, so the email language was not set.', (string) $email->getDescription());
+    }
+
+    /**
+     * A new email gets the settings of the rules for its tags, the language rule winning setting by setting, and the
+     * description lists the rules applied.
+     *
+     * @return void
+     */
+    public function testTagRulesFillANewEmail(): void
+    {
+        $category = $this->category('Press');
+        $store    = new TagRuleStore($this->em);
+        $store->insertRule($this->rule('pr', '', 'Press team', 'press@example.com', 'reply@example.com', $category->getId()), 'Admin User', new \DateTimeImmutable());
+        $store->insertRule($this->rule('pr', 'es', 'Equipo de prensa', null, null, null), 'Admin User', new \DateTimeImmutable());
+
+        $result = $this->importer()->import($this->export([
+            'html' => '<html lang="es"><body>'.self::WORKING.'</body></html>',
+            'tags' => ['PR', 'mautic-campaign'],
+        ]), microtime(true));
+
+        $email = $this->email($result);
+        self::assertSame(0, $result->problems);
+        self::assertSame('template', $email->getEmailType());
+        self::assertSame('Equipo de prensa', $email->getFromName());
+        self::assertSame('press@example.com', $email->getFromAddress());
+        self::assertSame('reply@example.com', $email->getReplyToAddress());
+        self::assertSame($category->getId(), $email->getCategory()?->getId());
+        self::assertSame(implode("\n", [
+            'Imported from RGE Studio. Design 1234567, status in_review.',
+            'Preheader: Twenty percent off',
+            'Tag rules applied: pr, pr (es).',
+        ]), $email->getDescription());
+        self::assertSame('Equipo de prensa', $store->emailRuleValues((int) $email->getId())->value(RuleValues::FROM_NAME));
+    }
+
+    /**
+     * A wrong tag fixed in RGE Studio fixes the email on the next export, and a value changed by hand stays.
+     *
+     * @return void
+     */
+    public function testFixedTagUndoesTheWrongValues(): void
+    {
+        $category = $this->category('Press');
+        $store    = new TagRuleStore($this->em);
+        $store->insertRule($this->rule('pr', '', 'Press team', 'press@example.com', 'reply@example.com', $category->getId()), 'Admin User', new \DateTimeImmutable());
+        $store->insertRule($this->rule('news', '', 'Newsletter', null, null, null), 'Admin User', new \DateTimeImmutable());
+
+        $first = $this->importer()->import($this->export(['tags' => ['pr']]), microtime(true));
+        $email = $this->email($first);
+        $email->setReplyToAddress('typed@example.com');
+        $this->em->persist($email);
+        $this->em->flush();
+        $this->em->clear();
+
+        $second = $this->importer()->import($this->export(['tags' => ['news'], 'subject' => 'Fixed tag']), microtime(true));
+
+        $emailAfterFix = $this->email($second);
+        self::assertSame(ImportResult::UPDATED, $second->state);
+        self::assertSame('Newsletter', $emailAfterFix->getFromName());
+        self::assertNull($emailAfterFix->getFromAddress());
+        self::assertSame('typed@example.com', $emailAfterFix->getReplyToAddress());
+        self::assertNull($emailAfterFix->getCategory());
+        self::assertStringContainsString("\nTag rules applied: news.", (string) $emailAfterFix->getDescription());
+        self::assertSame([
+            RuleValues::FROM_NAME        => 'Newsletter',
+            RuleValues::FROM_ADDRESS     => null,
+            RuleValues::REPLY_TO_ADDRESS => 'reply@example.com',
+            RuleValues::CATEGORY_ID      => null,
+        ], $store->emailRuleValues((int) $emailAfterFix->getId())->toRow());
+    }
+
+    /**
+     * Two tags that disagree flag the email and leave that setting empty.
+     *
+     * @return void
+     */
+    public function testDisagreeingTagsAreFlagged(): void
+    {
+        $store = new TagRuleStore($this->em);
+        $store->insertRule($this->rule('pr', '', 'Press team', null, null, null), 'Admin User', new \DateTimeImmutable());
+        $store->insertRule($this->rule('news', '', 'Newsletter', null, null, null), 'Admin User', new \DateTimeImmutable());
+
+        $result = $this->importer()->import($this->export(['tags' => ['pr', 'news']]), microtime(true));
+
+        $email = $this->email($result);
+        self::assertNull($email->getFromName());
+        self::assertSame('[FIX EMAIL] Spring offer', $email->getName());
+        self::assertStringContainsString('[FIX EMAIL] The tag rules for news and pr disagree on the From name, so it was not set.', (string) $email->getDescription());
+    }
+
+    /**
+     * The connection test names a missing tag rule table.
+     *
+     * @return void
+     */
+    public function testConnectionTestFindsAMissingRuleTable(): void
+    {
+        $missingMetadata = new ClassMetadata(TagRule::class);
+        $missingMetadata->setPrimaryTable(['name' => 'rge_studio_tag_rules_missing']);
+        $entityManager = $this->createMock(EntityManagerInterface::class);
+        $entityManager->method('getConnection')->willReturn($this->em->getConnection());
+        $entityManager->method('getClassMetadata')->willReturnMap([
+            [TagRule::class, $missingMetadata],
+            [EmailRuleValues::class, $this->em->getClassMetadata(EmailRuleValues::class)],
+        ]);
+        $settings = SettingsStub::create(['rge_studio_connector_user_id' => 1]);
+        $store    = new TagRuleStore($entityManager);
+        $filler   = new EmailSettingsFiller(new DesignLanguageReader($settings), new TagRuleMatcher($store, $settings), new RuleValuesWriter($this->em), $store);
+
+        $this->expectException(ConnectorConfigurationException::class);
+        $this->expectExceptionMessage('The plugin table rge_studio_tag_rules_missing is missing. Mautic creates it when the plugins are reloaded after the plugin is installed or updated.');
+        $this->importer([], null, null, null, $filler)->checkConfiguration();
+    }
+
+    /**
+     * Saved email category.
+     *
+     * @param string $title Title
+     *
+     * @return Category
+     */
+    private function category(string $title): Category
+    {
+        $category = new Category();
+        $category->setTitle($title);
+        $category->setAlias(strtolower($title));
+        $category->setBundle('email');
+        $category->setIsPublished(true);
+        $this->em->persist($category);
+        $this->em->flush();
+
+        return $category;
+    }
+
+    /**
+     * One tag rule, not saved.
+     *
+     * @param string      $tag            Tag
+     * @param string      $language       Language, empty for any
+     * @param string|null $fromName       From name
+     * @param string|null $fromAddress    From address
+     * @param string|null $replyToAddress Reply-To address
+     * @param int|null    $categoryId     Category id
+     *
+     * @return TagRule
+     */
+    private function rule(string $tag, string $language, ?string $fromName, ?string $fromAddress, ?string $replyToAddress, ?int $categoryId): TagRule
+    {
+        $rule = new TagRule();
+        $rule->setTag($tag);
+        $rule->setLanguage($language);
+        $rule->setFromName($fromName);
+        $rule->setFromAddress($fromAddress);
+        $rule->setReplyToAddress($replyToAddress);
+        $rule->setCategoryId($categoryId);
+
+        return $rule;
     }
 
     /**

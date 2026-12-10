@@ -5,7 +5,7 @@ declare(strict_types=1);
 return [
     'name'        => 'RGE Studio Connector',
     'description' => 'Turns RGE Studio (formerly Beefree) Custom Connector exports into Mautic emails.',
-    'version'     => '1.0.0',
+    'version'     => '1.1.0',
     'author'      => 'Metricool',
     'routes'      => [
         'public' => [
@@ -14,6 +14,37 @@ return [
                 'controller' => 'MauticPlugin\RgeStudioConnectorBundle\Controller\WebhookController::receiveAction',
                 'method'     => 'POST',
                 'defaults'   => ['_fos_rest_zone' => false],
+            ],
+        ],
+        'main' => [
+            'rge_studio_connector_tag_rules' => [
+                'path'       => '/rge-studio/tag-rules',
+                'controller' => 'MauticPlugin\RgeStudioConnectorBundle\Controller\TagRuleController::indexAction',
+            ],
+            'rge_studio_connector_tag_rule_new' => [
+                'path'       => '/rge-studio/tag-rules/new',
+                'controller' => 'MauticPlugin\RgeStudioConnectorBundle\Controller\TagRuleController::newAction',
+            ],
+            'rge_studio_connector_tag_rule_edit' => [
+                'path'         => '/rge-studio/tag-rules/edit/{objectId}',
+                'controller'   => 'MauticPlugin\RgeStudioConnectorBundle\Controller\TagRuleController::editAction',
+                'requirements' => ['objectId' => '\d+'],
+            ],
+            'rge_studio_connector_tag_rule_delete' => [
+                'path'         => '/rge-studio/tag-rules/delete/{objectId}',
+                'controller'   => 'MauticPlugin\RgeStudioConnectorBundle\Controller\TagRuleController::deleteAction',
+                'method'       => 'POST',
+                'requirements' => ['objectId' => '\d+'],
+            ],
+        ],
+    ],
+    'menu' => [
+        'main' => [
+            'mautic.rgestudio.tagrules.menu' => [
+                'route'    => 'rge_studio_connector_tag_rules',
+                'access'   => 'rgestudio:tagrules:view',
+                'parent'   => 'mautic.core.channels',
+                'priority' => 99,
             ],
         ],
     ],
@@ -31,6 +62,7 @@ return [
         'rge_studio_connector_marker_other'              => '[FIX EMAIL]',
         'rge_studio_connector_image_folder'              => 'rge-studio',
         'rge_studio_connector_designer_hosts'            => ['media.beefree.cloud', 'imgdist.com'],
+        'rge_studio_connector_language_regions'          => ['pt_BR'],
         'rge_studio_connector_pasted_unsubscribe_paths'  => ['/email/unsubscribe/', '/email/dnc/'],
         'rge_studio_connector_max_body_bytes'            => 10485760,
         'rge_studio_connector_max_image_bytes'           => 5242880,

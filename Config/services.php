@@ -32,6 +32,7 @@ return function (ContainerConfigurator $configurator): void {
         'Import/ImageImportResult.php',
         'Import/ImportBusyException.php',
         'Import/ImportResult.php',
+        'TagRule/RuleValues.php',
         'vendor',
     ];
 

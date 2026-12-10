@@ -262,6 +262,18 @@ final class ConnectorSettingsTest extends TestCase
     }
 
     /**
+     * Brazilian Portuguese keeps its region by default, and the list can be replaced.
+     *
+     * @return void
+     */
+    public function testKeptLanguageRegions(): void
+    {
+        self::assertSame(['pt_BR'], $this->settings()->keptLanguageRegions());
+        self::assertSame(['es_ES', 'fr_CA'], $this->settings(['rge_studio_connector_language_regions' => 'es_ES, fr_CA'])->keptLanguageRegions());
+        self::assertSame([], $this->settings(['rge_studio_connector_language_regions' => []])->keptLanguageRegions());
+    }
+
+    /**
      * Mautic's base addresses come without a trailing slash, the static address first.
      *
      * @return void

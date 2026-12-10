@@ -9,8 +9,10 @@ A designer exports a design from RGE Studio through its Custom Connector. Mautic
 ## What it does
 
 - Every export becomes an **unpublished** email in code mode, so nothing is ever sent by the import alone.
-- On Mautic 7.2 every email goes into one Mautic project (default "RGE Studio"), and an update puts it back if it was taken out. Mautic 5.2 has no projects. The plugin sets no category.
+- On Mautic 7.2 every email goes into one Mautic project (default "RGE Studio"), and an update puts it back if it was taken out. Mautic 5.2 has no projects.
 - The design tag `mautic-campaign` makes a campaign email. Any other export becomes a segment email. A design with both type tags becomes a segment email and is flagged.
+- **The email language comes from the design's Language setting in RGE Studio**, which RGE Studio writes as the `lang` of the `html` element. The region is dropped (`es-ES` becomes `es`) unless `rge_studio_connector_language_regions` lists the code (`pt-BR` stays `pt_BR` by default). A design without a language keeps Mautic's language. A language Mautic does not know is flagged.
+- **Tag rules fill the From name, From address, Reply-To address and category** from the design tags. Marketing manages them on their own page in Mautic. See [Tag rules](#tag-rules).
 - **Every image is copied into Mautic's media**, in `media/images/rge-studio/`, named after its content, and the saved HTML points to these copies. An image that cannot be copied has its address emptied. Any address on RGE Studio's image storage still left in the HTML is listed in the description under the images marker. Images whose address holds a Mautic token, such as personalised images, are left as designed. PNG, JPEG, GIF and WebP are copied. SVG is not, because email apps do not show it and it can carry script. Images on private network addresses are never downloaded, and neither are images on hosts that are not an IP address or a full name, such as `localhost`, which stay as designed.
 - RGE Studio's own preheader stays in the HTML as designed. Mautic's preheader field stays empty, and the preheader text is shown in the email's description.
 - The plain text version is emptied on every import, so Mautic builds it from the new HTML and an update never sends old text.
@@ -30,7 +32,7 @@ A designer exports a design from RGE Studio through its Custom Connector. Mautic
 | 413 | The body is larger than the limit, or PHP did not hand it over (over `post_max_size`). A too large declared length is answered before the secret is checked |
 | 422 | The body is not a readable export |
 | 500 | The import failed for an unexpected reason, which is logged |
-| 503 | The plugin is not configured (no import user, no project name on Mautic 7.2, or its table not created yet), or an identical export of the same design is still being imported |
+| 503 | The plugin is not configured (no import user, no project name on Mautic 7.2, or its tables not created yet), or an identical export of the same design is still being imported |
 
 RGE Studio shows a success message only for 200 and does not retry, so the plugin answers 200 for every readable export and flags problems in Mautic. An export answered 413, 500 or 503 is not imported and has to be exported again.
 
@@ -39,9 +41,9 @@ RGE Studio shows a success message only for 200 and does not retry, so the plugi
 - Mautic 5.2, or Mautic 7.2 or later. PHP 8.2, 8.3 or 8.4.
 - PHP's `post_max_size` above `rge_studio_connector_max_body_bytes`, or larger exports are answered 413.
 - Symfony DomCrawler, CssSelector and HttpClient, which installing the plugin with Composer adds. Mautic 5.2 ships DomCrawler only with its development packages.
-- The plugin's table, which Mautic creates when it reloads its plugins after the plugin is added. Until then the connection test answers 503.
+- The plugin's tables, which the plugin creates when Mautic reloads its plugins after the plugin is added or updated. Until then the connection test answers 503.
 - A Mautic user for the imports. An inactive user with the fewest permissions is enough, since nobody logs in with it.
-- Marketing users need permission to view, edit, publish and delete other users' emails, or they will not see the imports in the email list.
+- Marketing users need permission to view, edit, publish and delete other users' emails, or they will not see the imports in the email list. To manage the tag rules they need the role permission RGE Studio, Tag rules.
 - Every web server of the Mautic install must share the `media/images` folder.
 - The webhook address must be reachable from RGE Studio's servers, with no bot challenge in front of it.
 
@@ -66,6 +68,7 @@ Every other setting is a Mautic parameter, set in `config/local.php`.
 | `rge_studio_connector_marker_other` | `[FIX EMAIL]` | Name marker for any other problem |
 | `rge_studio_connector_image_folder` | `rge-studio` | Folder under `media/images` for copied images |
 | `rge_studio_connector_designer_hosts` | `media.beefree.cloud`, `imgdist.com` | Image hosts whose addresses are copied wherever they appear, and flagged if one stays |
+| `rge_studio_connector_language_regions` | `pt_BR` | Language codes that keep their region when a design's language has one. Any other region is dropped |
 | `rge_studio_connector_pasted_unsubscribe_paths` | `/email/unsubscribe/`, `/email/dnc/` | Paths that show a pasted unsubscribe address |
 | `rge_studio_connector_max_body_bytes` | 10 MB | Largest export accepted |
 | `rge_studio_connector_max_image_bytes` | 5 MB | Largest image copied |
@@ -74,6 +77,20 @@ Every other setting is a Mautic parameter, set in `config/local.php`.
 | `rge_studio_connector_image_attempts` | `2` | Download attempts per image |
 | `rge_studio_connector_claim_seconds` | `60` | Seconds after which an unfinished import of a design no longer holds back an identical export |
 | `rge_studio_connector_wait_seconds` | `35` | Seconds after the request arrived that an export waits for an identical one still being imported |
+
+## Tag rules
+
+The page RGE Studio tag rules, under Channels, lists the rules. The role permission RGE Studio, Tag rules gives view, create, edit, delete or full access to it.
+
+- A rule is for one design tag, in one language or in any language. It gives any of a From name, a From address, a Reply-To address and a category. Tags are compared without case, and a tag cannot hold a comma.
+- A rule applies when its tag is on the design and its language is the design's language, that language without its region, or any language. For each setting, the rule with the most specific language that gives it wins. A design without a language Mautic knows gets only the rules for any language, whatever language the email already has in Mautic.
+- Settings from different tags combine. When two tags give different values for one setting, it is not set and the email is flagged.
+- The type tags `mautic-campaign` and `mautic-segment` still choose the email type. A rule may use them like any other tag.
+- A category must exist, be published and be for emails or global, or it is not set and the email is flagged.
+- The description of the email lists the rules applied.
+- The plugin keeps what the rules wrote into each email. The next export of the design replaces those values with what the rules give now, or empties them when no rule gives one, so a wrong tag fixed in RGE Studio fixes the email. A value changed by hand in Mautic stays, an emptied one included.
+- The plugin's tables are created when Mautic reloads its plugins after the plugin is installed or its version goes up. Mautic runs no table step on a reload at the same version.
+- An export identical to the last one changes nothing, so a rule changed later reaches an email with the next changed export of its design.
 
 ## Code checks
 

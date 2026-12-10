@@ -106,6 +106,12 @@ jobs:
           php-version: ${{ matrix.php }}
           coverage: pcov
 
+      - name: Build Mautic's stylesheet
+        if: ${{ !startsWith(matrix.mautic, '5.') }}
+        env:
+          DB_PORT: ${{ job.services.database.ports['3306'] }}
+        run: php bin/console sass:build --env=test
+
       - name: PHPUnit
         env:
           DB_PORT: ${{ job.services.database.ports['3306'] }}
@@ -213,10 +219,15 @@ jobs:
         with:
           coverage: pcov
 
+      - name: Build Mautic's stylesheet
+        env:
+          DB_PORT: ${{ job.services.database.ports['3306'] }}
+        run: php bin/console sass:build --env=test
+
       - name: Infection
         env:
           DB_PORT: ${{ job.services.database.ports['3306'] }}
         run: |
           curl -fsSL -o "${RUNNER_TEMP}/infection.phar" "https://github.com/infection/infection/releases/download/${INFECTION_VERSION}/infection.phar"
           echo "${INFECTION_SHA256}  ${RUNNER_TEMP}/infection.phar" | sha256sum --check --strict
-          cd "${PLUGIN_DIR}" && php "${RUNNER_TEMP}/infection.phar" --threads=1 --no-progress --with-uncovered --initial-tests-php-options='-d pcov.enabled=1 -d pcov.directory=.'
+          php "${RUNNER_TEMP}/infection.phar" --configuration="${PLUGIN_DIR}/infection.json5" --threads=1 --no-progress --with-uncovered --initial-tests-php-options="-d pcov.enabled=1 -d pcov.directory=${PLUGIN_DIR}"

@@ -1,0 +1,109 @@
+Feature: Tag rules fill the email settings
+  In order to export designs that are ready to send, as duplicating an old email used to be
+  As a marketer
+  I want rules that give the From name, From address, Reply-To address and category of a design tag
+
+  Background:
+    Given the shared secret is "current-secret"
+    And the import user is "admin"
+    And a design 1234567 named "Spring offer" with a working unsubscribe link
+    And the email category "Press" exists
+
+  Scenario: A new email gets the settings of the rule for its tag
+    Given a tag rule for "pr" in any language gives the From name "Press team", the From address "press@example.com", the Reply-To address "reply@example.com" and the category "Press"
+    And the design has the tag "PR"
+    When RGE Studio sends the design with the secret "current-secret"
+    Then the email From name is "Press team"
+    And the email From address is "press@example.com"
+    And the email Reply-To address is "reply@example.com"
+    And the email category is "Press"
+    And the email description says "Tag rules applied: pr."
+
+  Scenario: A rule for the design language wins setting by setting
+    Given a tag rule for "pr" in any language gives the From name "Press team" and the From address "press@example.com"
+    And a tag rule for "pr" in "es" gives the From name "Equipo de prensa"
+    And the design has the tag "pr" and the lang "es"
+    When RGE Studio sends the design with the secret "current-secret"
+    Then the email From name is "Equipo de prensa"
+    And the email From address is "press@example.com"
+    And the email description says "Tag rules applied: pr, pr (es)."
+
+  Scenario: A rule for a language applies to that language with a region
+    Given a tag rule for "pr" in "pt" gives the From name "Imprensa"
+    And the design has the tag "pr" and the lang "pt-BR"
+    When RGE Studio sends the design with the secret "current-secret"
+    Then the email From name is "Imprensa"
+
+  Scenario: Settings of two tags combine
+    Given a tag rule for "news" in any language gives the category "Press"
+    And a tag rule for "sender" in any language gives the From name "Ana"
+    And the design has the tags "news" and "sender"
+    When RGE Studio sends the design with the secret "current-secret"
+    Then the email From name is "Ana"
+    And the email category is "Press"
+
+  Scenario: Two tags that disagree leave the setting empty and flag the email
+    Given a tag rule for "pr" in any language gives the From name "Press team"
+    And a tag rule for "news" in any language gives the From name "Newsletter"
+    And the design has the tags "pr" and "news"
+    When RGE Studio sends the design with the secret "current-secret"
+    Then the email has no From name
+    And the email name starts with "[FIX EMAIL]"
+    And the email description says the tag rules for news and pr disagree on the From name
+
+  Scenario: A wrong tag fixed in RGE Studio fixes the email
+    Given a tag rule for "pr" in any language gives the From name "Press team" and the From address "press@example.com"
+    And a tag rule for "news" in any language gives the From name "Newsletter"
+    And RGE Studio sent the design with the tag "pr" and the secret "current-secret"
+    When the design tag changes to "news"
+    And RGE Studio sends the design with the secret "current-secret"
+    Then the webhook answers 200 with the result "updated"
+    And the email From name is "Newsletter"
+    And the email has no From address
+
+  Scenario: A setting changed by hand in Mautic stays
+    Given a tag rule for "pr" in any language gives the Reply-To address "reply@example.com"
+    And RGE Studio sent the design with the tag "pr" and the secret "current-secret"
+    And someone changed the email Reply-To address to "typed@example.com" in Mautic
+    When the design subject changes to "New subject"
+    And RGE Studio sends the design with the secret "current-secret"
+    Then the email Reply-To address is "typed@example.com"
+
+  Scenario: A category that cannot be used is flagged
+    Given a tag rule for "pr" in any language gives a category that was deleted
+    And the design has the tag "pr"
+    When RGE Studio sends the design with the secret "current-secret"
+    Then the email has no category
+    And the email name starts with "[FIX EMAIL]"
+
+  Scenario: The type tags still choose the type
+    Given a tag rule for "mautic-campaign" in any language gives the From name "Campaigns"
+    And the design has the tag "mautic-campaign"
+    When RGE Studio sends the design with the secret "current-secret"
+    Then the email is a campaign email
+    And the email From name is "Campaigns"
+
+  Scenario: Marketing manages the rules on their own page
+    Given a Mautic user whose role has the permission RGE Studio, Tag rules, full
+    When the user opens RGE Studio tag rules under Channels
+    And the user saves a rule for the tag "pr" with the From name "Press team"
+    Then the rule "pr" is listed with the From name "Press team"
+
+  Scenario: A second rule for the same tag and language is rejected
+    Given a tag rule for "pr" in "es" gives the From name "Prensa"
+    When the user saves another rule for the tag "pr" in "es"
+    Then the form says there is already a rule for this tag and language
+
+  Scenario: A rule must give at least one setting
+    When the user saves a rule for the tag "pr" with no setting
+    Then the form asks for at least one setting
+
+  Scenario: Users without the permission see no page
+    Given a Mautic user whose role lacks the permission RGE Studio, Tag rules
+    When the user opens the tag rules page
+    Then the answer is 403 and the menu has no RGE Studio tag rules item
+
+  Scenario: Users with view only see the list without changing it
+    Given a Mautic user whose role has the permission RGE Studio, Tag rules, view
+    When the user opens RGE Studio tag rules under Channels
+    Then the rules are listed without New, Edit or Delete

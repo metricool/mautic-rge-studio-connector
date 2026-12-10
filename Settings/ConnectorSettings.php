@@ -141,6 +141,16 @@ class ConnectorSettings
     }
 
     /**
+     * Language codes whose region is kept when a design's language has one, such as pt_BR. Any other region is dropped.
+     *
+     * @return list<string>
+     */
+    public function keptLanguageRegions(): array
+    {
+        return $this->stringList('rge_studio_connector_language_regions');
+    }
+
+    /**
      * Paths that show a pasted unsubscribe address instead of a token.
      *
      * @return list<string>

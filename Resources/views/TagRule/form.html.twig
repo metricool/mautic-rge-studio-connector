@@ -1,0 +1,28 @@
+{% extends '@MauticCore/Default/content.html.twig' %}
+{% block mauticContent %}rgeStudioTagRules{% endblock %}
+{% block headerTitle %}{{ (isNew ? 'mautic.rgestudio.tagrules.new' : 'mautic.rgestudio.tagrules.edit')|trans }}{% endblock %}
+
+{% block content %}
+    {{- form_start(form) -}}
+    <div class="box-layout">
+        <div class="col-md-9 height-auto">
+            <div class="pa-md">
+                {{- form_errors(form) -}}
+                <p class="text-muted">{% trans %}mautic.rgestudio.tagrules.form_help{% endtrans %}</p>
+                <div class="row">
+                    <div class="col-md-6">{{- form_row(form.tag) -}}</div>
+                    <div class="col-md-6">{{- form_row(form.language) -}}</div>
+                </div>
+                <div class="row">
+                    <div class="col-md-6">{{- form_row(form.fromName) -}}</div>
+                    <div class="col-md-6">{{- form_row(form.fromAddress) -}}</div>
+                </div>
+                <div class="row">
+                    <div class="col-md-6">{{- form_row(form.replyToAddress) -}}</div>
+                    <div class="col-md-6">{{- form_row(form.categoryId) -}}</div>
+                </div>
+            </div>
+        </div>
+    </div>
+    {{- form_end(form) -}}
+{% endblock %}
