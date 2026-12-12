@@ -231,6 +231,38 @@ final class RuleValuesWriterTest extends MauticMysqlTestCase
     }
 
     /**
+     * A rule value saved before rules were limited to 191 characters, longer than the email column, is not set and is
+     * reported, while one of 191 characters is set.
+     *
+     * @return void
+     */
+    public function testValueLongerThanTheEmailColumnIsReported(): void
+    {
+        $longName    = str_repeat('n', 192);
+        $longAddress = str_repeat('a', 180).'@example.com';
+        $email       = new Email();
+        $problems    = $this->problems();
+
+        $keptValues = (new RuleValuesWriter($this->em))->write($email, $this->values($longName, $longAddress, str_repeat('r', 179).'@example.com', null), RuleValues::none(), $problems);
+
+        self::assertNull($email->getFromName());
+        self::assertNull($email->getFromAddress());
+        self::assertSame(str_repeat('r', 179).'@example.com', $email->getReplyToAddress());
+        self::assertNull($keptValues->value(RuleValues::FROM_NAME));
+        self::assertSame([
+            'The tag rule From name has more than the 191 characters an email takes, so it was not set.',
+            'The tag rule From address has more than the 191 characters an email takes, so it was not set.',
+        ], $problems[ConnectorSettings::MARKER_OTHER]);
+
+        $accentedName = str_repeat('é', 191);
+        $problems     = $this->problems();
+        (new RuleValuesWriter($this->em))->write($email, $this->values($accentedName, null, null, null), RuleValues::none(), $problems);
+
+        self::assertSame($accentedName, $email->getFromName());
+        self::assertSame($this->problems(), $problems);
+    }
+
+    /**
      * Id of an email category deleted from Mautic, and a category that exists.
      *
      * @return array{int, Category}

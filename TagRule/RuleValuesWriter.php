@@ -11,6 +11,8 @@ use MauticPlugin\RgeStudioConnectorBundle\Settings\ConnectorSettings;
 
 class RuleValuesWriter
 {
+    private const EMAIL_COLUMN_LIMIT = 191;
+
     /**
      * Build the writer.
      *
@@ -98,7 +100,8 @@ class RuleValuesWriter
     /**
      * Set one setting of the email and return the value it now has.
      *
-     * A category that no longer exists, is unpublished or is not for emails is not set and is reported.
+     * A category that no longer exists, is unpublished or is not for emails is not set and is reported, and so is a text
+     * longer than the email column, from a rule saved before rules were limited to it.
      *
      * @param Email                       $email    Email
      * @param string                      $field    One of the RuleValues::FIELDS constants
@@ -114,6 +117,10 @@ class RuleValuesWriter
         }
 
         $text = null === $value ? null : (string) $value;
+        if (null !== $text && mb_strlen($text) > self::EMAIL_COLUMN_LIMIT) {
+            $problems[ConnectorSettings::MARKER_OTHER][] = 'The tag rule '.TagRuleMatcher::FIELD_NAMES[$field].' has more than the '.self::EMAIL_COLUMN_LIMIT.' characters an email takes, so it was not set.';
+            $text = null;
+        }
         match ($field) {
             RuleValues::FROM_NAME    => $email->setFromName($text),
             RuleValues::FROM_ADDRESS => $email->setFromAddress($text),
