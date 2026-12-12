@@ -20,6 +20,7 @@ use Symfony\Component\Validator\Constraints\Length;
 use Symfony\Component\Validator\Constraints\NotBlank;
 use Symfony\Component\Validator\Constraints\Regex;
 use Symfony\Component\Validator\Context\ExecutionContextInterface;
+use Symfony\Contracts\Translation\TranslatorInterface;
 
 /**
  * @extends AbstractType<TagRule>
@@ -34,8 +35,9 @@ final class TagRuleType extends AbstractType
      * Build the form type.
      *
      * @param DesignLanguageReader $languageReader Reader of design languages, which knows the languages an export gives
+     * @param TranslatorInterface  $translator     Translator for the label of a category that is no longer offered
      */
-    public function __construct(private DesignLanguageReader $languageReader)
+    public function __construct(private DesignLanguageReader $languageReader, private TranslatorInterface $translator)
     {
     }
 
@@ -54,6 +56,11 @@ final class TagRuleType extends AbstractType
         $rule            = $options['data'] ?? null;
         if ($rule instanceof TagRule && '' !== $rule->getLanguage() && !in_array($rule->getLanguage(), $languageChoices, true)) {
             $languageChoices[$rule->getLanguage()] = $rule->getLanguage();
+        }
+        $categoryChoices = is_array($options['category_choices']) ? $options['category_choices'] : [];
+        $ruleCategoryId  = $rule instanceof TagRule ? $rule->getCategoryId() : null;
+        if (null !== $ruleCategoryId && !in_array($ruleCategoryId, $categoryChoices, true)) {
+            $categoryChoices[$this->translator->trans('mautic.rgestudio.tagrules.category.missing', ['%id%' => $ruleCategoryId])] = $ruleCategoryId;
         }
 
         $builder->add('tag', TextType::class, [
@@ -89,7 +96,7 @@ final class TagRuleType extends AbstractType
             'label'       => 'mautic.rgestudio.tagrules.category',
             'label_attr'  => ['class' => 'control-label'],
             'attr'        => ['class' => 'form-control'],
-            'choices'     => $options['category_choices'],
+            'choices'     => $categoryChoices,
             'placeholder' => 'mautic.rgestudio.tagrules.category.none',
             'required'    => false,
         ]);
