@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MauticPlugin\RgeStudioConnectorBundle\EventListener;
 
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\Mapping\ClassMetadata;
 use Doctrine\ORM\Tools\SchemaTool;
 use Mautic\PluginBundle\Event\PluginInstallEvent;
 use Mautic\PluginBundle\Event\PluginUpdateEvent;
@@ -43,10 +44,12 @@ final class PluginTableSubscriber implements EventSubscriberInterface
     }
 
     /**
-     * Create every table of this plugin that does not exist yet.
+     * Create every table of this plugin that does not exist yet, and only those.
      *
      * Mautic creates a plugin's tables only on its first install, and none when one of them already exists. So a
-     * table added in a later version is created here when the plugins are reloaded with the higher version.
+     * table added in a later version is created here when the plugins are reloaded with the higher version. Another
+     * schema listener, such as Messenger's, may add its own table to the generated schema, which already exists, so
+     * only this plugin's missing tables are kept, as Mautic 7.3 does for its own install.
      *
      * @param PluginInstallEvent|PluginUpdateEvent $event Plugin install or update
      *
@@ -68,7 +71,15 @@ final class PluginTableSubscriber implements EventSubscriberInterface
             }
         }
 
-        foreach ((new SchemaTool($this->entityManager))->getCreateSchemaSql($missingTables) as $statement) {
+        $missingTableNames = array_map(static fn (ClassMetadata $metadata): string => $metadata->getTableName(), $missingTables);
+        $schema            = (new SchemaTool($this->entityManager))->getSchemaFromMetadata($missingTables);
+        foreach ($schema->getTables() as $table) {
+            if (!in_array($table->getName(), $missingTableNames, true)) {
+                $schema->dropTable($table->getName());
+            }
+        }
+
+        foreach ($schema->toSql($connection->getDatabasePlatform()) as $statement) {
             $connection->executeStatement($statement);
         }
     }
