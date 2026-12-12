@@ -1038,7 +1038,8 @@ final class EmailImporterTest extends MauticMysqlTestCase
 
     /**
      * A category set by hand stays when the rules' category is deleted, and so does the empty category once it is
-     * cleared by hand, since both are saves after the rules wrote into the email.
+     * cleared by hand, since both are saves after the rules wrote into the email, also on the exports after that, which
+     * save the email themselves.
      *
      * @return void
      */
@@ -1062,6 +1063,12 @@ final class EmailImporterTest extends MauticMysqlTestCase
         $third = $this->importer()->import($this->export(['tags' => ['pr'], 'subject' => 'Third']), microtime(true));
 
         self::assertNull($this->email($third)->getCategory());
+
+        $fourth = $this->importer()->import($this->export(['tags' => ['pr'], 'subject' => 'Fourth']), microtime(true));
+
+        self::assertSame(ImportResult::UPDATED, $fourth->state);
+        self::assertNull($this->email($fourth)->getCategory());
+        self::assertSame(RuleValues::DELETED_CATEGORY_ID, $store->emailRuleValues((int) $fourth->emailId)->value(RuleValues::CATEGORY_ID));
     }
 
     /**

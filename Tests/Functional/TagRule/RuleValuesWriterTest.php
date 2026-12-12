@@ -176,7 +176,7 @@ final class RuleValuesWriterTest extends MauticMysqlTestCase
     /**
      * A category the rules wrote that was deleted since, which empties the email's category in Mautic without saving
      * the email, is no hand change: the email gets the category the rules give now, or the rules' category is reported
-     * when it is the deleted one.
+     * when it is the deleted one. Without being told the email was not saved since, the writer keeps it empty.
      *
      * @return void
      */
@@ -200,11 +200,19 @@ final class RuleValuesWriterTest extends MauticMysqlTestCase
         self::assertNull($email->getCategory());
         self::assertNull($keptValues->value(RuleValues::CATEGORY_ID));
         self::assertSame(['The tag rule category '.$deletedId.' no longer exists, is unpublished or is not for emails, so the category was not set.'], $problems[ConnectorSettings::MARKER_OTHER]);
+
+        $email      = new Email();
+        $problems   = $this->problems();
+        $keptValues = $writer->write($email, $this->values(null, null, null, $new->getId()), $this->values(null, null, null, $deletedId), $problems);
+
+        self::assertNull($email->getCategory());
+        self::assertSame(RuleValues::DELETED_CATEGORY_ID, $keptValues->value(RuleValues::CATEGORY_ID));
     }
 
     /**
      * Once the email was saved after the rules wrote into it, a category set by hand stays, and so does one emptied by
-     * hand later, even when the rules' category was deleted meanwhile, because the rules' deleted category is kept.
+     * hand later, even when the rules' category was deleted meanwhile, on every later export: the deleted category is
+     * kept as DELETED_CATEGORY_ID, which no email category matches. A hand category equal to the rules' becomes theirs.
      *
      * @return void
      */
@@ -220,14 +228,25 @@ final class RuleValuesWriterTest extends MauticMysqlTestCase
         $keptValues = $writer->write($email, $rules, $this->values(null, null, null, $deletedId), $problems);
 
         self::assertSame($hand, $email->getCategory());
-        self::assertSame($deletedId, $keptValues->value(RuleValues::CATEGORY_ID));
+        self::assertSame(RuleValues::DELETED_CATEGORY_ID, $keptValues->value(RuleValues::CATEGORY_ID));
 
         $email->setCategory(null);
         $keptValues = $writer->write($email, $rules, $keptValues, $problems);
 
         self::assertNull($email->getCategory());
-        self::assertSame($deletedId, $keptValues->value(RuleValues::CATEGORY_ID));
+        self::assertSame(RuleValues::DELETED_CATEGORY_ID, $keptValues->value(RuleValues::CATEGORY_ID));
+
+        $keptValues = $writer->write($email, $rules, RuleValues::fromRow($keptValues->toRow()), $problems, false);
+
+        self::assertNull($email->getCategory());
+        self::assertSame(RuleValues::DELETED_CATEGORY_ID, $keptValues->value(RuleValues::CATEGORY_ID));
         self::assertSame($this->problems(), $problems);
+
+        $email->setCategory($new);
+        $keptValues = $writer->write($email, $rules, $keptValues, $problems);
+
+        self::assertSame($new, $email->getCategory());
+        self::assertSame($new->getId(), $keptValues->value(RuleValues::CATEGORY_ID));
     }
 
     /**

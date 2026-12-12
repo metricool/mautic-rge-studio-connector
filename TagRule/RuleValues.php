@@ -16,6 +16,12 @@ final class RuleValues
     public const FIELDS = [self::FROM_NAME, self::FROM_ADDRESS, self::REPLY_TO_ADDRESS, self::CATEGORY_ID];
 
     /**
+     * Category id kept as the rules' last write when the category they wrote was deleted while the email's category was
+     * set or emptied by hand. It matches no category and no empty category, so the hand category stays.
+     */
+    public const DELETED_CATEGORY_ID = 0;
+
+    /**
      * Build the values.
      *
      * @param array<string, string|int|null> $values     Value per field, keyed by the FIELDS constants
@@ -114,7 +120,8 @@ final class RuleValues
     }
 
     /**
-     * Value as stored: a whole number for the category, trimmed text for the others, null when empty.
+     * Value as stored: a whole number for the category, DELETED_CATEGORY_ID included, trimmed text for the others, null
+     * when empty.
      *
      * @param string $field Field the value is for
      * @param mixed  $value Value to clean
@@ -124,7 +131,7 @@ final class RuleValues
     private static function clean(string $field, mixed $value): string|int|null
     {
         if (self::CATEGORY_ID === $field) {
-            return is_numeric($value) && $value > 0 ? (int) $value : null;
+            return is_numeric($value) && $value >= self::DELETED_CATEGORY_ID ? (int) $value : null;
         }
 
         $text = is_scalar($value) ? trim((string) $value) : '';

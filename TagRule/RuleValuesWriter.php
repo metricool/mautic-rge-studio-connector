@@ -31,6 +31,8 @@ class RuleValuesWriter
      * export, with or without a matching rule. A hand value equal to the new rule value becomes the rules' again.
      * Deleting a category empties it on every email that had it without saving the emails, so a category the rules
      * wrote that no longer exists counts as theirs while the email was not saved since, and the rules write it again.
+     * When the email's category stays by hand instead, RuleValues::DELETED_CATEGORY_ID is kept for it, so it stays on
+     * every later export too.
      *
      * @param Email                       $email                      Email being saved
      * @param RuleValues                  $ruleValues                 Settings the tag rules give now
@@ -47,9 +49,10 @@ class RuleValuesWriter
             $emailValue    = $this->emailValue($email, $field);
             $ruleValue     = $ruleValues->value($field);
             $previousValue = $previousValues->value($field);
-            $ownedValue    = $isEmailSavedSinceLastWrite ? $previousValue : $this->existingValue($field, $previousValue);
+            $existingValue = $this->existingValue($field, $previousValue);
+            $ownedValue    = $isEmailSavedSinceLastWrite ? $previousValue : $existingValue;
             if ($emailValue !== $ownedValue && (null === $emailValue || $emailValue !== $ruleValue)) {
-                $keptValues = $keptValues->with($field, $previousValue);
+                $keptValues = $keptValues->with($field, null === $existingValue && null !== $previousValue ? RuleValues::DELETED_CATEGORY_ID : $previousValue);
                 continue;
             }
 
@@ -61,7 +64,7 @@ class RuleValuesWriter
 
     /**
      * Value of one setting as the email can still hold it: null for a category that no longer exists, the value itself
-     * otherwise.
+     * otherwise, RuleValues::DELETED_CATEGORY_ID included.
      *
      * @param string          $field One of the RuleValues::FIELDS constants
      * @param string|int|null $value Value the rules wrote last time
@@ -70,7 +73,7 @@ class RuleValuesWriter
      */
     private function existingValue(string $field, string|int|null $value): string|int|null
     {
-        if (RuleValues::CATEGORY_ID === $field && null !== $value && null === $this->entityManager->find(Category::class, (int) $value)) {
+        if (RuleValues::CATEGORY_ID === $field && RuleValues::DELETED_CATEGORY_ID !== $value && null !== $value && null === $this->entityManager->find(Category::class, (int) $value)) {
             return null;
         }
 

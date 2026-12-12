@@ -27,7 +27,8 @@ final class RuleValuesTest extends TestCase
     }
 
     /**
-     * Values from a row are trimmed, empty text is no value, and the category is a whole number above zero.
+     * Values from a row are trimmed, empty text is no value, and the category is a whole number above zero or the
+     * deleted category mark, zero.
      *
      * @return void
      */
@@ -49,7 +50,8 @@ final class RuleValuesTest extends TestCase
         ], $values->toRow());
         self::assertSame(['pr'], $values->ruleLabels);
 
-        self::assertNull(RuleValues::fromRow([RuleValues::CATEGORY_ID => '0'])->value(RuleValues::CATEGORY_ID));
+        self::assertSame(RuleValues::DELETED_CATEGORY_ID, RuleValues::fromRow([RuleValues::CATEGORY_ID => '0'])->value(RuleValues::CATEGORY_ID));
+        self::assertNull(RuleValues::fromRow([RuleValues::CATEGORY_ID => '-1'])->value(RuleValues::CATEGORY_ID));
         self::assertNull(RuleValues::fromRow([RuleValues::CATEGORY_ID => 'x'])->value(RuleValues::CATEGORY_ID));
         self::assertSame(1, RuleValues::fromRow([RuleValues::CATEGORY_ID => 1])->value(RuleValues::CATEGORY_ID));
         self::assertSame('0', RuleValues::fromRow([RuleValues::FROM_NAME => 0])->value(RuleValues::FROM_NAME));
