@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace MauticPlugin\RgeStudioConnectorBundle\Form\Type;
 
 use Mautic\CoreBundle\Form\Type\FormButtonsType;
-use Mautic\LeadBundle\Helper\FormFieldHelper;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\TagRule;
+use MauticPlugin\RgeStudioConnectorBundle\Import\DesignLanguageReader;
 use Symfony\Component\Form\AbstractType;
 use Symfony\Component\Form\Extension\Core\Type\ChoiceType;
 use Symfony\Component\Form\Extension\Core\Type\EmailType;
@@ -14,6 +14,7 @@ use Symfony\Component\Form\Extension\Core\Type\TextType;
 use Symfony\Component\Form\FormBuilderInterface;
 use Symfony\Component\OptionsResolver\OptionsResolver;
 use Symfony\Component\Validator\Constraints\Callback;
+use Symfony\Component\Validator\Constraints\Choice;
 use Symfony\Component\Validator\Constraints\Email;
 use Symfony\Component\Validator\Constraints\Length;
 use Symfony\Component\Validator\Constraints\NotBlank;
@@ -28,6 +29,15 @@ final class TagRuleType extends AbstractType
     private const TAG_LIMIT = 191;
 
     /**
+     * Build the form type.
+     *
+     * @param DesignLanguageReader $languageReader Reader of design languages, which knows the languages an export gives
+     */
+    public function __construct(private DesignLanguageReader $languageReader)
+    {
+    }
+
+    /**
      * Add the rule fields and the form buttons.
      *
      * @param FormBuilderInterface<TagRule|null> $builder Form builder
@@ -37,6 +47,13 @@ final class TagRuleType extends AbstractType
      */
     public function buildForm(FormBuilderInterface $builder, array $options): void
     {
+        $exportLanguages = $this->languageReader->exportLanguageChoices();
+        $languageChoices = $exportLanguages;
+        $rule            = $options['data'] ?? null;
+        if ($rule instanceof TagRule && '' !== $rule->getLanguage() && !in_array($rule->getLanguage(), $languageChoices, true)) {
+            $languageChoices[$rule->getLanguage()] = $rule->getLanguage();
+        }
+
         $builder->add('tag', TextType::class, [
             'label'       => 'mautic.rgestudio.tagrules.tag',
             'label_attr'  => ['class' => 'control-label'],
@@ -51,9 +68,15 @@ final class TagRuleType extends AbstractType
             'label'       => 'mautic.rgestudio.tagrules.language',
             'label_attr'  => ['class' => 'control-label'],
             'attr'        => ['class' => 'form-control', 'tooltip' => 'mautic.rgestudio.tagrules.language.help'],
-            'choices'     => FormFieldHelper::getLocaleChoices(),
+            'choices'     => $languageChoices,
             'placeholder' => 'mautic.rgestudio.tagrules.language.any',
             'required'    => false,
+            'constraints' => [
+                new Choice(
+                    choices: array_values($exportLanguages),
+                    message: 'An export from RGE Studio never gives this language, so the rule would never apply. Choose the language without its region.',
+                ),
+            ],
         ]);
 
         $this->addText($builder, 'fromName', 'mautic.rgestudio.tagrules.from_name', false);
