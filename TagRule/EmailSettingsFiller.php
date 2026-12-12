@@ -70,7 +70,8 @@ class EmailSettingsFiller
         $ruleValues     = $this->matcher->ruleValues($export->tags, $language, $problems);
         $emailId        = $email->getId();
         $previousValues = null === $emailId ? RuleValues::none() : $this->store->emailRuleValues((int) $emailId);
-        $keptValues     = $this->writer->write($email, $ruleValues, $previousValues, $problems);
+        $isEmailSaved   = null === $emailId || $this->store->isEmailSavedSinceRulesWrote((int) $emailId);
+        $keptValues     = $this->writer->write($email, $ruleValues, $previousValues, $problems, $isEmailSaved);
 
         return RuleValues::fromRow($keptValues->toRow(), $ruleValues->ruleLabels);
     }

@@ -8,6 +8,7 @@ use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\TableNotFoundException;
 use Doctrine\ORM\EntityManagerInterface;
+use Mautic\EmailBundle\Entity\Email;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\EmailRuleValues;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\TagRule;
 use MauticPlugin\RgeStudioConnectorBundle\Import\ConnectorConfigurationException;
@@ -169,6 +170,27 @@ class TagRuleStore
         );
 
         return false === $row ? RuleValues::none() : RuleValues::fromRow($row);
+    }
+
+    /**
+     * Whether the email was saved after the tag rules last wrote into it, read from the stored rows so that changes made
+     * to the email during an import do not count. True when the rules never wrote into it or a time is missing, since a
+     * change may then be by hand. An import saves the email before it stores what the rules wrote, so only a later save,
+     * such as an edit by hand, is after it.
+     *
+     * @param int $emailId Email id
+     *
+     * @return bool
+     */
+    public function isEmailSavedSinceRulesWrote(int $emailId): bool
+    {
+        $isSavedSince = $this->connection()->fetchOne(
+            'SELECT e.date_modified IS NULL OR v.date_modified IS NULL OR e.date_modified > v.date_modified FROM '.$this->valuesTable().' v'
+            .' JOIN '.$this->entityManager->getClassMetadata(Email::class)->getTableName().' e ON e.id = v.email_id WHERE v.email_id = ?',
+            [$emailId]
+        );
+
+        return !is_numeric($isSavedSince) || 0 !== (int) $isSavedSince;
     }
 
     /**

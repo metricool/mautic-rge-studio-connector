@@ -27,22 +27,26 @@ class RuleValuesWriter
      * setting the rules gave before and no longer give is emptied. A setting changed by hand in Mautic, emptied
      * included, stays, and the rules' earlier value is kept for it, so the hand change keeps winning on every later
      * export, with or without a matching rule. A hand value equal to the new rule value becomes the rules' again.
+     * Deleting a category empties it on every email that had it without saving the emails, so a category the rules
+     * wrote that no longer exists counts as theirs while the email was not saved since, and the rules write it again.
      *
-     * @param Email                       $email          Email being saved
-     * @param RuleValues                  $ruleValues     Settings the tag rules give now
-     * @param RuleValues                  $previousValues Settings the tag rules wrote into this email last time
-     * @param array<string, list<string>> $problems       Problems by marker kind, added to
+     * @param Email                       $email                      Email being saved
+     * @param RuleValues                  $ruleValues                 Settings the tag rules give now
+     * @param RuleValues                  $previousValues             Settings the tag rules wrote into this email last time
+     * @param array<string, list<string>> $problems                   Problems by marker kind, added to
+     * @param bool                        $isEmailSavedSinceLastWrite Whether the email was saved after the rules last wrote into it, so a change may be by hand
      *
      * @return RuleValues Settings to keep as the rules' last writes for this email
      */
-    public function write(Email $email, RuleValues $ruleValues, RuleValues $previousValues, array &$problems): RuleValues
+    public function write(Email $email, RuleValues $ruleValues, RuleValues $previousValues, array &$problems, bool $isEmailSavedSinceLastWrite = true): RuleValues
     {
         $keptValues = RuleValues::none();
         foreach (RuleValues::FIELDS as $field) {
             $emailValue    = $this->emailValue($email, $field);
             $ruleValue     = $ruleValues->value($field);
-            $previousValue = $this->previousValue($previousValues, $field);
-            if ($emailValue !== $previousValue && (null === $emailValue || $emailValue !== $ruleValue)) {
+            $previousValue = $previousValues->value($field);
+            $ownedValue    = $isEmailSavedSinceLastWrite ? $previousValue : $this->existingValue($field, $previousValue);
+            if ($emailValue !== $ownedValue && (null === $emailValue || $emailValue !== $ruleValue)) {
                 $keptValues = $keptValues->with($field, $previousValue);
                 continue;
             }
@@ -54,17 +58,16 @@ class RuleValuesWriter
     }
 
     /**
-     * Value the rules wrote into one setting last time, null for a category that no longer exists, because deleting a
-     * category empties it on every email that had it, which is no change by hand.
+     * Value of one setting as the email can still hold it: null for a category that no longer exists, the value itself
+     * otherwise.
      *
-     * @param RuleValues $previousValues Settings the tag rules wrote into this email last time
-     * @param string     $field          One of the RuleValues::FIELDS constants
+     * @param string          $field One of the RuleValues::FIELDS constants
+     * @param string|int|null $value Value the rules wrote last time
      *
      * @return string|int|null
      */
-    private function previousValue(RuleValues $previousValues, string $field): string|int|null
+    private function existingValue(string $field, string|int|null $value): string|int|null
     {
-        $value = $previousValues->value($field);
         if (RuleValues::CATEGORY_ID === $field && null !== $value && null === $this->entityManager->find(Category::class, (int) $value)) {
             return null;
         }

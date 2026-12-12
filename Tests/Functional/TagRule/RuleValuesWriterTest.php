@@ -174,24 +174,20 @@ final class RuleValuesWriterTest extends MauticMysqlTestCase
     }
 
     /**
-     * A category the rules wrote that was deleted since, which empties the email's category in Mautic, is no hand
-     * change: the email gets the category the rules give now, or the rules' category is reported when it is the
-     * deleted one.
+     * A category the rules wrote that was deleted since, which empties the email's category in Mautic without saving
+     * the email, is no hand change: the email gets the category the rules give now, or the rules' category is reported
+     * when it is the deleted one.
      *
      * @return void
      */
     public function testDeletedCategoryIsNoHandChange(): void
     {
-        $deleted   = $this->category('Old', 'email');
-        $deletedId = (int) $deleted->getId();
-        $new       = $this->category('New', 'email');
-        $this->em->remove($deleted);
-        $this->em->flush();
-        $writer = new RuleValuesWriter($this->em);
+        [$deletedId, $new] = $this->deletedAndNewCategory();
+        $writer            = new RuleValuesWriter($this->em);
 
         $email      = new Email();
         $problems   = $this->problems();
-        $keptValues = $writer->write($email, $this->values(null, null, null, $new->getId()), $this->values(null, null, null, $deletedId), $problems);
+        $keptValues = $writer->write($email, $this->values(null, null, null, $new->getId()), $this->values(null, null, null, $deletedId), $problems, false);
 
         self::assertSame($new, $email->getCategory());
         self::assertSame($new->getId(), $keptValues->value(RuleValues::CATEGORY_ID));
@@ -199,11 +195,55 @@ final class RuleValuesWriterTest extends MauticMysqlTestCase
 
         $email      = new Email();
         $problems   = $this->problems();
-        $keptValues = $writer->write($email, $this->values(null, null, null, $deletedId), $this->values(null, null, null, $deletedId), $problems);
+        $keptValues = $writer->write($email, $this->values(null, null, null, $deletedId), $this->values(null, null, null, $deletedId), $problems, false);
 
         self::assertNull($email->getCategory());
         self::assertNull($keptValues->value(RuleValues::CATEGORY_ID));
         self::assertSame(['The tag rule category '.$deletedId.' no longer exists, is unpublished or is not for emails, so the category was not set.'], $problems[ConnectorSettings::MARKER_OTHER]);
+    }
+
+    /**
+     * Once the email was saved after the rules wrote into it, a category set by hand stays, and so does one emptied by
+     * hand later, even when the rules' category was deleted meanwhile, because the rules' deleted category is kept.
+     *
+     * @return void
+     */
+    public function testHandCategoryStaysAfterTheRulesCategoryIsDeleted(): void
+    {
+        [$deletedId, $new] = $this->deletedAndNewCategory();
+        $hand              = $this->category('Hand', 'email');
+        $writer            = new RuleValuesWriter($this->em);
+        $rules             = $this->values(null, null, null, $new->getId());
+
+        $email      = $this->email(null, null, null, $hand);
+        $problems   = $this->problems();
+        $keptValues = $writer->write($email, $rules, $this->values(null, null, null, $deletedId), $problems);
+
+        self::assertSame($hand, $email->getCategory());
+        self::assertSame($deletedId, $keptValues->value(RuleValues::CATEGORY_ID));
+
+        $email->setCategory(null);
+        $keptValues = $writer->write($email, $rules, $keptValues, $problems);
+
+        self::assertNull($email->getCategory());
+        self::assertSame($deletedId, $keptValues->value(RuleValues::CATEGORY_ID));
+        self::assertSame($this->problems(), $problems);
+    }
+
+    /**
+     * Id of an email category deleted from Mautic, and a category that exists.
+     *
+     * @return array{int, Category}
+     */
+    private function deletedAndNewCategory(): array
+    {
+        $deleted   = $this->category('Old', 'email');
+        $deletedId = (int) $deleted->getId();
+        $new       = $this->category('New', 'email');
+        $this->em->remove($deleted);
+        $this->em->flush();
+
+        return [$deletedId, $new];
     }
 
     /**
