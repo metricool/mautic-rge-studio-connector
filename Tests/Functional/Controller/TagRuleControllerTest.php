@@ -276,6 +276,64 @@ final class TagRuleControllerTest extends MauticMysqlTestCase
     }
 
     /**
+     * The New and Edit pages opened by their buttons give Mautic's page script their own address, and their form posts
+     * to it.
+     *
+     * @return void
+     */
+    public function testFormPagesGiveTheirOwnAddress(): void
+    {
+        $id = $this->store()->insertRule($this->rule('pr', '', 'Press'), 'Someone', new \DateTimeImmutable());
+
+        foreach ([self::NEW, '/s/rge-studio/tag-rules/edit/'.$id] as $pageUrl) {
+            $this->client->request('GET', $pageUrl, [], [], $this->createAjaxHeaders());
+
+            $answer = $this->ajaxAnswer();
+            self::assertStringEndsWith($pageUrl, $answer['route']);
+            self::assertStringEndsWith($pageUrl, (string) (new Crawler($answer['newContent']))->filter('form[name="tag_rule"]')->attr('action'));
+        }
+    }
+
+    /**
+     * A rule made and then changed through the pages the buttons open is saved, posted where the browser posts it.
+     *
+     * @return void
+     */
+    public function testRuleSavedAsTheBrowserPostsIt(): void
+    {
+        $this->postAsTheBrowser(self::NEW, ['tag_rule[tag]' => 'pr', 'tag_rule[fromName]' => 'Press']);
+
+        self::assertStringContainsString('Tag rule pr saved.', $this->ajaxAnswer()['flashes']);
+        $rules = $this->store()->allRules();
+        self::assertCount(1, $rules);
+
+        $this->postAsTheBrowser('/s/rge-studio/tag-rules/edit/'.$rules[0]->getId(), ['tag_rule[fromName]' => 'Press office']);
+
+        self::assertStringContainsString('Tag rule pr saved.', $this->ajaxAnswer()['flashes']);
+        self::assertSame('Press office', $this->store()->ruleById((int) $rules[0]->getId())?->getFromName());
+    }
+
+    /**
+     * A form shown again with an error keeps its own address, so the next Save posts to it and saves.
+     *
+     * @return void
+     */
+    public function testRejectedFormKeepsItsAddress(): void
+    {
+        $this->postAsTheBrowser(self::NEW, ['tag_rule[tag]' => 'pr', 'tag_rule[fromAddress]' => 'not an address']);
+
+        $answer = $this->ajaxAnswer();
+        self::assertStringContainsString('This value is not a valid email address.', $answer['newContent']);
+        self::assertStringEndsWith(self::NEW, $answer['route']);
+        self::assertSame([], $this->store()->allRules());
+
+        $this->postFormAsTheBrowser($answer, ['tag_rule[fromAddress]' => 'press@example.com']);
+
+        self::assertStringContainsString('Tag rule pr saved.', $this->ajaxAnswer()['flashes']);
+        self::assertCount(1, $this->store()->allRules());
+    }
+
+    /**
      * Every published email category is offered in the form.
      *
      * @return void
@@ -343,6 +401,40 @@ final class TagRuleControllerTest extends MauticMysqlTestCase
         $form = $crawler->filter('button[name="tag_rule[buttons][save]"]')->form();
         $form->setValues($values);
         $this->client->submit($form);
+    }
+
+    /**
+     * Open a form page by AJAX as its button does, set the values and press Save as the browser does.
+     *
+     * @param string                $pageUrl Form page address
+     * @param array<string, string> $values  Field values by name
+     *
+     * @return void
+     */
+    private function postAsTheBrowser(string $pageUrl, array $values): void
+    {
+        $this->client->request('GET', $pageUrl, [], [], $this->createAjaxHeaders());
+        self::assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode());
+
+        $this->postFormAsTheBrowser($this->ajaxAnswer(), $values);
+    }
+
+    /**
+     * Press Save on the form of an AJAX answer as the browser does. Mautic's page script puts the answer's route in the
+     * address bar, and jQuery Form posts a form without an action to the address bar.
+     *
+     * @param array{newContent: string, route: string} $answer AJAX answer that shows the form
+     * @param array<string, string>                    $values Field values by name
+     *
+     * @return void
+     */
+    private function postFormAsTheBrowser(array $answer, array $values): void
+    {
+        $page = new Crawler($answer['newContent'], 'http://localhost'.$answer['route']);
+        $form = $page->filter('button[name="tag_rule[buttons][save]"]')->form();
+        $form->setValues($values);
+
+        $this->client->request('POST', (string) parse_url($form->getUri(), PHP_URL_PATH), $form->getPhpValues(), [], $this->createAjaxHeaders());
     }
 
     /**

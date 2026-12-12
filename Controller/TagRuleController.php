@@ -24,6 +24,10 @@ final class TagRuleController extends AbstractFormController
 {
     public const ROUTE_INDEX = 'rge_studio_connector_tag_rules';
 
+    public const ROUTE_NEW = 'rge_studio_connector_tag_rule_new';
+
+    public const ROUTE_EDIT = 'rge_studio_connector_tag_rule_edit';
+
     private const CONTENT = 'rgeStudioTagRules';
 
     /**
@@ -54,7 +58,7 @@ final class TagRuleController extends AbstractFormController
                 'canDelete'  => $this->security->isGranted(RgeStudioPermissions::DELETE),
             ],
             'contentTemplate' => '@RgeStudioConnector/TagRule/list.html.twig',
-            'passthroughVars' => $this->passthroughVars(),
+            'passthroughVars' => $this->passthroughVars($this->generateUrl(self::ROUTE_INDEX)),
         ]);
     }
 
@@ -73,7 +77,7 @@ final class TagRuleController extends AbstractFormController
         $this->requirePermission(RgeStudioPermissions::CREATE);
 
         $rule = new TagRule();
-        $form = $this->ruleForm($rule, $entityManager, $formFactory);
+        $form = $this->ruleForm($rule, $this->generateUrl(self::ROUTE_NEW), $entityManager, $formFactory);
 
         return $this->handleForm($request, $rule, $form, $store);
     }
@@ -98,7 +102,7 @@ final class TagRuleController extends AbstractFormController
             return $this->listRedirect('mautic.rgestudio.tagrules.not_found', ['%id%' => $objectId]);
         }
 
-        $form = $this->ruleForm($rule, $entityManager, $formFactory);
+        $form = $this->ruleForm($rule, $this->generateUrl(self::ROUTE_EDIT, ['objectId' => $objectId]), $entityManager, $formFactory);
 
         return $this->handleForm($request, $rule, $form, $store);
     }
@@ -145,17 +149,20 @@ final class TagRuleController extends AbstractFormController
     }
 
     /**
-     * Rule form, posting back to the page that shows it.
+     * Rule form, posting back to the page that shows it. Mautic's page script puts the page's route in the address bar
+     * and jQuery Form posts a form without an action to the address bar, so the action is always set.
      *
      * @param TagRule                $rule          Rule the form edits
+     * @param string                 $pageUrl       Address of the page that shows the form
      * @param EntityManagerInterface $entityManager Entity manager that loads the categories
      * @param FormFactoryInterface   $formFactory   Form factory
      *
      * @return FormInterface<TagRule>
      */
-    private function ruleForm(TagRule $rule, EntityManagerInterface $entityManager, FormFactoryInterface $formFactory): FormInterface
+    private function ruleForm(TagRule $rule, string $pageUrl, EntityManagerInterface $entityManager, FormFactoryInterface $formFactory): FormInterface
     {
         return $formFactory->create(TagRuleType::class, $rule, [
+            'action'           => $pageUrl,
             'category_choices' => $this->categoryChoices($entityManager),
         ]);
     }
@@ -189,7 +196,7 @@ final class TagRuleController extends AbstractFormController
                 'isNew' => $isNew,
             ],
             'contentTemplate' => '@RgeStudioConnector/TagRule/form.html.twig',
-            'passthroughVars' => $this->passthroughVars(),
+            'passthroughVars' => $this->passthroughVars($form->getConfig()->getAction()),
         ]);
     }
 
@@ -239,26 +246,29 @@ final class TagRuleController extends AbstractFormController
     private function listRedirect(?string $message = null, array $vars = []): Response
     {
         $flashes = null === $message ? [] : [['msg' => $message, 'msgVars' => $vars]];
+        $listUrl = $this->generateUrl(self::ROUTE_INDEX);
 
         return $this->postActionRedirect([
-            'returnUrl'       => $this->generateUrl(self::ROUTE_INDEX),
+            'returnUrl'       => $listUrl,
             'contentTemplate' => self::class.'::indexAction',
-            'passthroughVars' => $this->passthroughVars(),
+            'passthroughVars' => $this->passthroughVars($listUrl),
             'flashes'         => $flashes,
         ]);
     }
 
     /**
-     * Values Mautic's page script needs for this page.
+     * Values Mautic's page script needs for a page. It puts the route in the address bar.
+     *
+     * @param string $pageUrl Address of the page shown
      *
      * @return array<string, string>
      */
-    private function passthroughVars(): array
+    private function passthroughVars(string $pageUrl): array
     {
         return [
             'activeLink'    => '#'.self::ROUTE_INDEX,
             'mauticContent' => self::CONTENT,
-            'route'         => $this->generateUrl(self::ROUTE_INDEX),
+            'route'         => $pageUrl,
         ];
     }
 
