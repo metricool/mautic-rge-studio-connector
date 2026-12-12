@@ -83,12 +83,13 @@ Every other setting is a Mautic parameter, set in `config/local.php`.
 The page RGE Studio tag rules, under Channels, lists the rules. The role permission RGE Studio, Tag rules gives view, create, edit, delete or full access to it.
 
 - A rule is for one design tag, in one language or in any language. It gives any of a From name, a From address, a Reply-To address and a category. Tags are compared without case, and a tag cannot hold a comma.
+- The Language list offers only the languages an export can give: languages without a region, and the codes `rge_studio_connector_language_regions` lists. A rule saved earlier with another language must get one of them before it can be saved again.
 - A rule applies when its tag is on the design and its language is the design's language, that language without its region, or any language. For each setting, the rule with the most specific language that gives it wins. A design without a language Mautic knows gets only the rules for any language, whatever language the email already has in Mautic.
 - Settings from different tags combine. When two tags give different values for one setting, it is not set and the email is flagged.
 - The type tags `mautic-campaign` and `mautic-segment` still choose the email type. A rule may use them like any other tag.
 - A category must exist, be published and be for emails or global, or it is not set and the email is flagged.
 - The description of the email lists the rules applied.
-- The plugin keeps what the rules wrote into each email. The next export of the design replaces those values with what the rules give now, or empties them when no rule gives one, so a wrong tag fixed in RGE Studio fixes the email. A value changed by hand in Mautic stays, an emptied one included.
+- The plugin keeps what the rules wrote into each email. The next export of the design replaces those values with what the rules give now, or empties them when no rule gives one, so a wrong tag fixed in RGE Studio fixes the email. A value changed by hand in Mautic stays, an emptied one included. A category emptied because it was deleted is no hand change, so the next export sets the category the rules give, or flags it.
 - The plugin's tables are created when Mautic reloads its plugins after the plugin is installed or its version goes up. Mautic runs no table step on a reload at the same version.
 - An export identical to the last one changes nothing, so a rule changed later reaches an email with the next changed export of its design.
 
@@ -98,7 +99,7 @@ The code passes PHPStan at its highest level (`phpstan.neon`) and Mautic's PHP-C
 
 The checks and the tests run from a Mautic install with its development dependencies, with the plugin in `plugins/RgeStudioConnectorBundle`. The tests run on Mautic 7.2 with `phpunit.xml.dist` and on Mautic 5.2 with `phpunit-mautic5.xml.dist` (PHPUnit 9). The other checks run on Mautic 7.2. PHP_CodeSniffer and Infection are not part of Mautic's development dependencies.
 
-GitHub Actions (`.github/workflows/ci.yml`) run the tests on Mautic 5.2.4 with PHP 8.2 and 8.3, on Mautic 7.2.0 with PHP 8.3 and on the latest 7.2 release with PHP 8.2, 8.3 and 8.4, and the other checks with mutation testing on the latest 7.2 release, for every pull request. The test coverage of every run goes to [Codecov](https://app.codecov.io/gh/metricool/mautic-rge-studio-connector).
+GitHub Actions (`.github/workflows/ci.yml`) run the tests on Mautic 5.2.4 with PHP 8.2 and 8.3, on Mautic 7.2.0 with PHP 8.3, on the latest 7.2 release with PHP 8.2, 8.3 and 8.4 and on Mautic 7.3.0 with PHP 8.3, and the other checks with mutation testing on the latest 7.2 release, for every pull request. The test coverage of every run goes to [Codecov](https://app.codecov.io/gh/metricool/mautic-rge-studio-connector).
 
 Scenarios tagged `@projects`, `@header-rule` or `@email-version` need Mautic 7.2. Scenarios tagged `@no-projects` or `@no-header-rule` describe Mautic 5.2.
 
