@@ -174,6 +174,39 @@ final class RuleValuesWriterTest extends MauticMysqlTestCase
     }
 
     /**
+     * A category the rules wrote that was deleted since, which empties the email's category in Mautic, is no hand
+     * change: the email gets the category the rules give now, or the rules' category is reported when it is the
+     * deleted one.
+     *
+     * @return void
+     */
+    public function testDeletedCategoryIsNoHandChange(): void
+    {
+        $deleted   = $this->category('Old', 'email');
+        $deletedId = (int) $deleted->getId();
+        $new       = $this->category('New', 'email');
+        $this->em->remove($deleted);
+        $this->em->flush();
+        $writer = new RuleValuesWriter($this->em);
+
+        $email      = new Email();
+        $problems   = $this->problems();
+        $keptValues = $writer->write($email, $this->values(null, null, null, $new->getId()), $this->values(null, null, null, $deletedId), $problems);
+
+        self::assertSame($new, $email->getCategory());
+        self::assertSame($new->getId(), $keptValues->value(RuleValues::CATEGORY_ID));
+        self::assertSame($this->problems(), $problems);
+
+        $email      = new Email();
+        $problems   = $this->problems();
+        $keptValues = $writer->write($email, $this->values(null, null, null, $deletedId), $this->values(null, null, null, $deletedId), $problems);
+
+        self::assertNull($email->getCategory());
+        self::assertNull($keptValues->value(RuleValues::CATEGORY_ID));
+        self::assertSame(['The tag rule category '.$deletedId.' no longer exists, is unpublished or is not for emails, so the category was not set.'], $problems[ConnectorSettings::MARKER_OTHER]);
+    }
+
+    /**
      * Saved category.
      *
      * @param string $title       Title

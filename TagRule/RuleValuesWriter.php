@@ -41,7 +41,7 @@ class RuleValuesWriter
         foreach (RuleValues::FIELDS as $field) {
             $emailValue    = $this->emailValue($email, $field);
             $ruleValue     = $ruleValues->value($field);
-            $previousValue = $previousValues->value($field);
+            $previousValue = $this->previousValue($previousValues, $field);
             if ($emailValue !== $previousValue && (null === $emailValue || $emailValue !== $ruleValue)) {
                 $keptValues = $keptValues->with($field, $previousValue);
                 continue;
@@ -51,6 +51,25 @@ class RuleValuesWriter
         }
 
         return $keptValues;
+    }
+
+    /**
+     * Value the rules wrote into one setting last time, null for a category that no longer exists, because deleting a
+     * category empties it on every email that had it, which is no change by hand.
+     *
+     * @param RuleValues $previousValues Settings the tag rules wrote into this email last time
+     * @param string     $field          One of the RuleValues::FIELDS constants
+     *
+     * @return string|int|null
+     */
+    private function previousValue(RuleValues $previousValues, string $field): string|int|null
+    {
+        $value = $previousValues->value($field);
+        if (RuleValues::CATEGORY_ID === $field && null !== $value && null === $this->entityManager->find(Category::class, (int) $value)) {
+            return null;
+        }
+
+        return $value;
     }
 
     /**
