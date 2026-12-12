@@ -28,6 +28,8 @@ final class TagRuleType extends AbstractType
 {
     private const TAG_LIMIT = 191;
 
+    private const EMAIL_SETTING_LIMIT = 191;
+
     /**
      * Build the form type.
      *
@@ -135,7 +137,7 @@ final class TagRuleType extends AbstractType
     }
 
     /**
-     * Add one optional text or address field of at most 255 characters.
+     * Add one optional text or address field of at most 191 characters, the length of Mautic's email columns it fills.
      *
      * @param FormBuilderInterface<TagRule|null> $builder   Form builder
      * @param string                             $name      Field name
@@ -146,7 +148,7 @@ final class TagRuleType extends AbstractType
      */
     private function addText(FormBuilderInterface $builder, string $name, string $label, bool $isAddress): void
     {
-        $constraints = [new Length(max: 255)];
+        $constraints = [new Length(max: self::EMAIL_SETTING_LIMIT)];
         if ($isAddress) {
             $constraints[] = new Email(mode: Email::VALIDATION_MODE_HTML5);
         }
