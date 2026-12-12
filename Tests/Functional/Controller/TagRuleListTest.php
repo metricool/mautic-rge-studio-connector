@@ -11,9 +11,9 @@ use MauticPlugin\RgeStudioConnectorBundle\TagRule\TagRuleStore;
 final class TagRuleListTest extends MauticMysqlTestCase
 {
     /**
-     * The Edit button uses Mautic's ghost button, Delete uses Mautic's own delete style on Mautic 7 and the ghost button
-     * on 5.2, both follow every appearance theme, no row button uses btn-default, which stays white in every theme, and
-     * the buttons stay on one line.
+     * The Edit button uses Mautic's ghost button. Delete gets the ghost button the list passes before Mautic 6, and
+     * Mautic's own delete style from Mautic 6 on, which replaces the class the list passes. Both follow every appearance
+     * theme, no row button uses btn-default, which stays white in every theme, and the buttons stay on one line.
      *
      * @return void
      */
@@ -32,7 +32,8 @@ final class TagRuleListTest extends MauticMysqlTestCase
         self::assertStringContainsString('text-nowrap', (string) $edit->closest('td')?->attr('class'));
         $delete = $crawler->filter('#rge-tag-rule-'.$id.' a[data-toggle="confirmation"]');
         self::assertCount(1, $delete);
-        self::assertMatchesRegularExpression('/(^|\s)(danger|btn-ghost)(\s|$)/', (string) $delete->attr('class'));
+        $expectedDeleteClass = version_compare(\MAUTIC_VERSION, '6', '<') ? 'btn-ghost' : 'danger';
+        self::assertContains($expectedDeleteClass, explode(' ', (string) $delete->attr('class')));
         self::assertStringNotContainsString('btn-default', $crawler->filter('#rge-tag-rule-'.$id)->html());
     }
 }
