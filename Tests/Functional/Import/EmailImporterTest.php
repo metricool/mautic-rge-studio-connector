@@ -1013,6 +1013,65 @@ final class EmailImporterTest extends MauticMysqlTestCase
     }
 
     /**
+     * A category the rules wrote that is deleted later, which empties it without saving the email, is set again from
+     * the rules on the next export.
+     *
+     * @return void
+     */
+    public function testDeletedCategoryIsSetAgain(): void
+    {
+        $old   = $this->category('Old');
+        $new   = $this->category('New');
+        $store = new TagRuleStore($this->em);
+        $id    = $store->insertRule($this->rule('pr', '', null, null, null, $old->getId()), 'Admin User', new \DateTimeImmutable());
+
+        $first = $this->importer()->import($this->export(['tags' => ['pr']]), microtime(true));
+        self::assertSame($old->getId(), $this->email($first)->getCategory()?->getId());
+        $this->deleteCategory($old);
+        $this->pointRuleTo($store, $id, (int) $new->getId());
+
+        $second = $this->importer()->import($this->export(['tags' => ['pr'], 'subject' => 'Second']), microtime(true));
+
+        self::assertSame($new->getId(), $this->email($second)->getCategory()?->getId());
+        self::assertSame($new->getId(), $store->emailRuleValues((int) $second->emailId)->value(RuleValues::CATEGORY_ID));
+    }
+
+    /**
+     * A category set by hand stays when the rules' category is deleted, and so does the empty category once it is
+     * cleared by hand, since both are saves after the rules wrote into the email, also on the exports after that, which
+     * save the email themselves.
+     *
+     * @return void
+     */
+    public function testHandCategoryStaysWhenTheRulesCategoryIsDeleted(): void
+    {
+        $old   = $this->category('Old');
+        $new   = $this->category('New');
+        $hand  = $this->category('Hand');
+        $store = new TagRuleStore($this->em);
+        $id    = $store->insertRule($this->rule('pr', '', null, null, null, $old->getId()), 'Admin User', new \DateTimeImmutable());
+
+        $first = $this->importer()->import($this->export(['tags' => ['pr']]), microtime(true));
+        $this->setCategoryByHand((int) $first->emailId, (int) $hand->getId());
+        $this->deleteCategory($old);
+        $this->pointRuleTo($store, $id, (int) $new->getId());
+
+        $second = $this->importer()->import($this->export(['tags' => ['pr'], 'subject' => 'Second']), microtime(true));
+        self::assertSame($hand->getId(), $this->email($second)->getCategory()?->getId());
+
+        $this->setCategoryByHand((int) $first->emailId, null);
+        $third = $this->importer()->import($this->export(['tags' => ['pr'], 'subject' => 'Third']), microtime(true));
+
+        self::assertNull($this->email($third)->getCategory());
+
+        $fourth = $this->importer()->import($this->export(['tags' => ['pr'], 'subject' => 'Fourth']), microtime(true));
+
+        self::assertSame(ImportResult::UPDATED, $fourth->state);
+        self::assertNull($this->email($fourth)->getCategory());
+        self::assertSame(RuleValues::DELETED_CATEGORY_ID, $store->emailRuleValues((int) $fourth->emailId)->value(RuleValues::CATEGORY_ID));
+    }
+
+    /**
      * Two tags that disagree flag the email and leave that setting empty.
      *
      * @return void
@@ -1053,6 +1112,53 @@ final class EmailImporterTest extends MauticMysqlTestCase
         $this->expectException(ConnectorConfigurationException::class);
         $this->expectExceptionMessage('The plugin table rge_studio_tag_rules_missing is missing. Mautic creates it when the plugins are reloaded after the plugin is installed or updated.');
         $this->importer([], null, null, null, $filler)->checkConfiguration();
+    }
+
+    /**
+     * Delete a category as Mautic does: its emails lose it through the foreign key, without being saved.
+     *
+     * @param Category $category Category to delete
+     *
+     * @return void
+     */
+    private function deleteCategory(Category $category): void
+    {
+        $this->em->getConnection()->executeStatement('DELETE FROM '.$this->em->getClassMetadata(Category::class)->getTableName().' WHERE id = ?', [$category->getId()]);
+        $this->em->clear();
+    }
+
+    /**
+     * Point a stored rule to another category.
+     *
+     * @param TagRuleStore $store      Tag rule tables
+     * @param int          $ruleId     Rule id
+     * @param int          $categoryId Category id
+     *
+     * @return void
+     */
+    private function pointRuleTo(TagRuleStore $store, int $ruleId, int $categoryId): void
+    {
+        $rule = $store->ruleById($ruleId);
+        self::assertNotNull($rule);
+        $rule->setCategoryId($categoryId);
+        self::assertTrue($store->updateRule($rule, 'Admin User', new \DateTimeImmutable()));
+    }
+
+    /**
+     * Change an email's category as an edit by hand does, saved an hour later than now so it is after the last export.
+     *
+     * @param int      $emailId    Email id
+     * @param int|null $categoryId Category id, null for none
+     *
+     * @return void
+     */
+    private function setCategoryByHand(int $emailId, ?int $categoryId): void
+    {
+        $this->em->getConnection()->executeStatement(
+            'UPDATE '.$this->em->getClassMetadata(Email::class)->getTableName().' SET category_id = ?, date_modified = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR) WHERE id = ?',
+            [$categoryId, $emailId]
+        );
+        $this->em->clear();
     }
 
     /**

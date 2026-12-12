@@ -76,14 +76,17 @@ final class TagRuleController extends AbstractFormController
     {
         $this->requirePermission(RgeStudioPermissions::CREATE);
 
-        $rule = new TagRule();
-        $form = $this->ruleForm($rule, $this->generateUrl(self::ROUTE_NEW), $entityManager, $formFactory);
+        return $this->responseUnlessTablesMissing(function () use ($request, $store, $entityManager, $formFactory): Response {
+            $rule = new TagRule();
+            $form = $this->ruleForm($rule, $this->generateUrl(self::ROUTE_NEW), $entityManager, $formFactory);
 
-        return $this->handleForm($request, $rule, $form, $store);
+            return $this->handleForm($request, $rule, $form, $store);
+        });
     }
 
     /**
-     * Show and save the form of an existing tag rule.
+     * Show and save the form of an existing tag rule. A save of a rule deleted while its form was open shows the form
+     * again with what was typed and says why it was not saved.
      *
      * @param Request                $request       Current request
      * @param int                    $objectId      Rule id
@@ -97,14 +100,17 @@ final class TagRuleController extends AbstractFormController
     {
         $this->requirePermission(RgeStudioPermissions::EDIT);
 
-        $rule = $store->ruleById($objectId);
-        if (null === $rule) {
-            return $this->listRedirect('mautic.rgestudio.tagrules.not_found', ['%id%' => $objectId]);
-        }
+        return $this->responseUnlessTablesMissing(function () use ($request, $objectId, $store, $entityManager, $formFactory): Response {
+            $rule = $store->ruleById($objectId);
+            if (null === $rule && !$request->isMethod('POST')) {
+                return $this->listRedirect('mautic.rgestudio.tagrules.not_found', ['%id%' => $objectId], 'error');
+            }
 
-        $form = $this->ruleForm($rule, $this->generateUrl(self::ROUTE_EDIT, ['objectId' => $objectId]), $entityManager, $formFactory);
+            $rule ??= TagRule::fromRow(['id' => $objectId]);
+            $form = $this->ruleForm($rule, $this->generateUrl(self::ROUTE_EDIT, ['objectId' => $objectId]), $entityManager, $formFactory);
 
-        return $this->handleForm($request, $rule, $form, $store);
+            return $this->handleForm($request, $rule, $form, $store);
+        });
     }
 
     /**
@@ -124,12 +130,31 @@ final class TagRuleController extends AbstractFormController
             return $this->listRedirect();
         }
 
-        $rule = $store->ruleById($objectId);
-        if (null === $rule || !$store->deleteRule($objectId)) {
-            return $this->listRedirect('mautic.rgestudio.tagrules.not_found', ['%id%' => $objectId]);
-        }
+        return $this->responseUnlessTablesMissing(function () use ($objectId, $store): Response {
+            $rule = $store->ruleById($objectId);
+            if (null === $rule || !$store->deleteRule($objectId)) {
+                return $this->listRedirect('mautic.rgestudio.tagrules.not_found', ['%id%' => $objectId], 'error');
+            }
 
-        return $this->listRedirect('mautic.rgestudio.tagrules.deleted', ['%rule%' => $rule->label()]);
+            return $this->listRedirect('mautic.rgestudio.tagrules.deleted', ['%rule%' => $rule->label()]);
+        });
+    }
+
+    /**
+     * Response of a tag rule action, or the list with an error when the tag rule tables are missing, because the plugins
+     * were not reloaded after the plugin was installed or updated.
+     *
+     * @param \Closure(): Response $action Action that reads or writes the tag rule tables
+     *
+     * @return Response
+     */
+    private function responseUnlessTablesMissing(\Closure $action): Response
+    {
+        try {
+            return $action();
+        } catch (TableNotFoundException) {
+            return $this->listRedirect('mautic.rgestudio.tagrules.table_missing', [], 'error');
+        }
     }
 
     /**
@@ -238,14 +263,15 @@ final class TagRuleController extends AbstractFormController
     /**
      * Go back to the list, with a message when one is given.
      *
-     * @param string|null          $message Flash message key
-     * @param array<string, mixed> $vars    Message variables
+     * @param string|null          $message     Flash message key
+     * @param array<string, mixed> $vars        Message variables
+     * @param string               $messageType Flash type, notice for a done action or error for a failed one
      *
      * @return Response
      */
-    private function listRedirect(?string $message = null, array $vars = []): Response
+    private function listRedirect(?string $message = null, array $vars = [], string $messageType = 'notice'): Response
     {
-        $flashes = null === $message ? [] : [['msg' => $message, 'msgVars' => $vars]];
+        $flashes = null === $message ? [] : [['msg' => $message, 'msgVars' => $vars, 'type' => $messageType]];
         $listUrl = $this->generateUrl(self::ROUTE_INDEX);
 
         return $this->postActionRedirect([

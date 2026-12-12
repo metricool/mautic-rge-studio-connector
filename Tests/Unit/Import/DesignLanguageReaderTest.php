@@ -75,6 +75,30 @@ final class DesignLanguageReaderTest extends TestCase
     }
 
     /**
+     * The languages offered for a tag rule are Mautic's languages without a region and the listed regions, and a design
+     * in each of them is read as exactly that language, so every offered language can match an export.
+     *
+     * @return void
+     */
+    public function testExportLanguageChoices(): void
+    {
+        $problems = $this->problems();
+        $reader   = new DesignLanguageReader(SettingsStub::create(['rge_studio_connector_language_regions' => ['pt-br']]));
+        $choices  = $reader->exportLanguageChoices();
+
+        self::assertContains('es', $choices);
+        self::assertContains('pt', $choices);
+        self::assertContains('pt_BR', $choices);
+        self::assertNotContains('es_ES', $choices);
+        self::assertNotContains('pt_PT', $choices);
+        foreach ($choices as $code) {
+            self::assertTrue(!str_contains($code, '_') || 'pt_BR' === $code, $code);
+            self::assertSame($code, $reader->mauticLanguage('<html lang="'.str_replace('_', '-', $code).'"></html>', $problems));
+        }
+        self::assertSame($this->problems(), $problems);
+    }
+
+    /**
      * A language Mautic does not know is reported and gives no language.
      *
      * @dataProvider unknownLanguages

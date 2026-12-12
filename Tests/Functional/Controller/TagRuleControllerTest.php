@@ -169,7 +169,8 @@ final class TagRuleControllerTest extends MauticMysqlTestCase
     }
 
     /**
-     * A rule deleted while its form was open is not created again, and the form says why.
+     * A rule deleted while its form was open is not created again, and the form comes back with what was typed and says
+     * why.
      *
      * @return void
      */
@@ -180,26 +181,14 @@ final class TagRuleControllerTest extends MauticMysqlTestCase
         $form    = $crawler->filter('button[name="tag_rule[buttons][save]"]')->form();
         $form->setValues(['tag_rule[fromName]' => 'Press office']);
 
-        static::getContainer()->set(TagRuleStore::class, new class($this->em) extends TagRuleStore {
-            /**
-             * Answer as if another user deleted the rule just before this update.
-             *
-             * @param TagRule            $rule     Rule to update
-             * @param string             $userName Name of the Mautic user saving it
-             * @param \DateTimeImmutable $now      Current time
-             *
-             * @return bool
-             */
-            public function updateRule(TagRule $rule, string $userName, \DateTimeImmutable $now): bool
-            {
-                return false;
-            }
-        });
-        $this->client->submit($form);
+        $this->store()->deleteRule($id);
+        $crawler = $this->client->submit($form);
 
+        self::assertSame(Response::HTTP_OK, $this->client->getResponse()->getStatusCode());
         self::assertStringContainsString('This rule was deleted while the form was open, so it was not saved.', (string) $this->client->getResponse()->getContent());
         self::assertStringNotContainsString('Tag rule pr saved.', (string) $this->client->getResponse()->getContent());
-        self::assertSame('Press', $this->store()->ruleById($id)?->getFromName());
+        self::assertSame('Press office', $crawler->filter('#tag_rule_fromName')->attr('value'));
+        self::assertSame([], $this->store()->allRules());
     }
 
     /**
@@ -256,7 +245,19 @@ final class TagRuleControllerTest extends MauticMysqlTestCase
         self::assertStringContainsString('id="rge-tag-rules"', $answer['newContent']);
 
         $this->client->request('POST', $url, [], [], $this->createAjaxHeaders());
-        self::assertStringContainsString('Tag rule '.$id.' does not exist.', $this->ajaxAnswer()['flashes']);
+        self::assertMatchesRegularExpression('/alert-(growl--error|danger)[^>]*>\s*<span>Tag rule '.$id.' does not exist\./', $this->ajaxAnswer()['flashes']);
+    }
+
+    /**
+     * Opening a rule that does not exist goes back to the list with the message styled as an error.
+     *
+     * @return void
+     */
+    public function testUnknownRuleIsAnError(): void
+    {
+        $this->client->request('GET', '/s/rge-studio/tag-rules/edit/999999', [], [], $this->createAjaxHeaders());
+
+        self::assertMatchesRegularExpression('/alert-(growl--error|danger)[^>]*>\s*<span>Tag rule 999999 does not exist\./', $this->ajaxAnswer()['flashes']);
     }
 
     /**

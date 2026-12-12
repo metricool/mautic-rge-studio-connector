@@ -92,7 +92,7 @@ class EmailImporter
      *
      * @return ImportResult
      *
-     * @throws ConnectorConfigurationException When the import user or the project name is missing
+     * @throws ConnectorConfigurationException When the import user, the project name or the design link table is missing
      * @throws ImportBusyException             When an identical export of the design is still being imported
      */
     public function import(DesignExport $export, float $startedAt): ImportResult
@@ -100,6 +100,7 @@ class EmailImporter
         $user      = $this->importUser();
         $projectId = $this->project->prepare($user);
         $arrival   = $this->arrival($startedAt);
+        $this->store->check();
 
         [$claim, $waited] = $this->claim($export, $startedAt, $arrival);
         if (!$claim->isClaimed()) {

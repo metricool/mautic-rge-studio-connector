@@ -54,6 +54,24 @@ class DesignLanguageReader
     }
 
     /**
+     * Languages an export can give a design, label to code: Mautic's languages without a region, and the ones with a
+     * region that the setting rge_studio_connector_language_regions lists.
+     *
+     * @return array<string, string>
+     */
+    public function exportLanguageChoices(): array
+    {
+        $choices = [];
+        foreach (FormFieldHelper::getLocaleChoices() as $label => $code) {
+            if (!str_contains($code, '_') || $this->isKeptRegion($code)) {
+                $choices[$label] = $code;
+            }
+        }
+
+        return $choices;
+    }
+
+    /**
      * Value of the lang attribute of the html element, empty when there is none.
      *
      * @param string $html Design HTML

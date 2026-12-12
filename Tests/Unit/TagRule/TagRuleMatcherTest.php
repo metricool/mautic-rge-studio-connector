@@ -178,6 +178,25 @@ final class TagRuleMatcherTest extends TestCase
     }
 
     /**
+     * A language rule wins only over the rules of its own tag: against another tag's rule for any language it is a
+     * disagreement, so the setting is left empty and reported.
+     *
+     * @return void
+     */
+    public function testLanguageRuleOfOneTagDisagreesWithAnotherTag(): void
+    {
+        $problems = $this->problems();
+        $values   = $this->match([
+            $this->rule('news', '', 'Newsletter', null, null, null),
+            $this->rule('pr', 'es', 'Prensa', null, null, null),
+        ], ['news', 'pr'], 'es', $problems);
+
+        self::assertNull($values->value(RuleValues::FROM_NAME));
+        self::assertSame(['news', 'pr (es)'], $values->ruleLabels);
+        self::assertSame(['The tag rules for news and pr disagree on the From name, so it was not set.'], $problems[ConnectorSettings::MARKER_OTHER]);
+    }
+
+    /**
      * Names in the report list only the tags that give the setting.
      *
      * @return void

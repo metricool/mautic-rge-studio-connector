@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace MauticPlugin\RgeStudioConnectorBundle\Tests\Functional\EventListener;
 
+use Doctrine\ORM\Tools\Event\GenerateSchemaEventArgs;
 use Doctrine\ORM\Tools\SchemaTool;
+use Doctrine\ORM\Tools\ToolEvents;
 use Mautic\CoreBundle\Test\MauticMysqlTestCase;
 use Mautic\PluginBundle\Entity\Plugin;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\EmailRuleValues;
@@ -81,6 +83,57 @@ final class PluginTableSubscriberTest extends MauticMysqlTestCase
         (new PluginTableSubscriber($this->em))->createMissingTables(EventFactory::installEvent($plugin));
 
         self::assertTrue($this->em->getConnection()->createSchemaManager()->tablesExist([$this->table(EmailRuleValues::class)]));
+    }
+
+    /**
+     * A table another schema listener adds, such as Messenger's, is not created again when it exists, whether one of the
+     * plugin's tables is missing or none is, as Mautic 7.3 does for its own install.
+     *
+     * @return void
+     */
+    public function testTableAddedByAnotherListenerIsLeftAlone(): void
+    {
+        $connection = $this->em->getConnection();
+        $otherTable = 'test_rge_other_listener_table';
+        $connection->executeStatement('CREATE TABLE IF NOT EXISTS '.$otherTable.' (id INT NOT NULL, PRIMARY KEY (id))');
+        $listener = new class($otherTable) {
+            /**
+             * Build the listener.
+             *
+             * @param string $tableName Table it adds to every generated schema
+             */
+            public function __construct(private string $tableName)
+            {
+            }
+
+            /**
+             * Add the table to the generated schema, as Messenger's Doctrine transport does.
+             *
+             * @param GenerateSchemaEventArgs $args Schema event
+             *
+             * @return void
+             */
+            public function postGenerateSchema(GenerateSchemaEventArgs $args): void
+            {
+                $args->getSchema()->createTable($this->tableName)->addColumn('id', 'integer');
+            }
+        };
+        $this->em->getEventManager()->addEventListener(ToolEvents::postGenerateSchema, $listener);
+
+        try {
+            $plugin = new Plugin();
+            $plugin->setBundle(PluginTableSubscriber::BUNDLE);
+            $subscriber = new PluginTableSubscriber($this->em);
+            $subscriber->createMissingTables(EventFactory::updateEvent($plugin));
+
+            $this->dropTable(TagRule::class);
+            $subscriber->createMissingTables(EventFactory::updateEvent($plugin));
+
+            self::assertTrue($connection->createSchemaManager()->tablesExist([$this->table(TagRule::class), $otherTable]));
+        } finally {
+            $this->em->getEventManager()->removeEventListener(ToolEvents::postGenerateSchema, $listener);
+            $connection->executeStatement('DROP TABLE IF EXISTS '.$otherTable);
+        }
     }
 
     /**

@@ -51,6 +51,15 @@ Feature: Tag rules fill the email settings
     And the email name starts with "[FIX EMAIL]"
     And the email description says the tag rules for news and pr disagree on the From name
 
+  Scenario: A language rule of one tag does not win over another tag's rule
+    Given a tag rule for "news" in any language gives the From name "Newsletter"
+    And a tag rule for "pr" in "es" gives the From name "Prensa"
+    And the design has the tags "news" and "pr" and the lang "es"
+    When RGE Studio sends the design with the secret "current-secret"
+    Then the email has no From name
+    And the email name starts with "[FIX EMAIL]"
+    And the email description says the tag rules for news and pr disagree on the From name
+
   Scenario: A wrong tag fixed in RGE Studio fixes the email
     Given a tag rule for "pr" in any language gives the From name "Press team" and the From address "press@example.com"
     And a tag rule for "news" in any language gives the From name "Newsletter"
