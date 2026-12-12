@@ -47,10 +47,10 @@
                                 {{ rule.modifiedBy }}
                                 {% if rule.dateModified is not null %}<br><small>{{ rule.dateModified|date('Y-m-d H:i') }} UTC</small>{% endif %}
                             </td>
-                            <td class="text-right">
+                            <td class="text-right text-nowrap">
                                 {% if canEdit %}
-                                    <a class="btn btn-default btn-sm" href="{{ path('rge_studio_connector_tag_rule_edit', {'objectId': rule.id}) }}" data-toggle="ajax">
-                                        {% trans %}mautic.core.form.edit{% endtrans %}
+                                    <a class="btn btn-ghost btn-sm" href="{{ path('rge_studio_connector_tag_rule_edit', {'objectId': rule.id}) }}" data-toggle="ajax" id="rge-tag-rule-edit-{{ rule.id }}">
+                                        <i class="ri-edit-line"></i> {% trans %}mautic.core.form.edit{% endtrans %}
                                     </a>
                                 {% endif %}
                                 {% if canDelete %}
@@ -58,7 +58,7 @@
                                         'message': 'mautic.rgestudio.tagrules.delete_confirm'|trans({'%rule%': rule.label}),
                                         'confirmAction': path('rge_studio_connector_tag_rule_delete', {'objectId': rule.id}),
                                         'template': 'delete',
-                                        'btnClass': 'btn btn-default btn-sm',
+                                        'btnClass': 'btn btn-ghost btn-sm',
                                     }) }}
                                 {% endif %}
                             </td>
