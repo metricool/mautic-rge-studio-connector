@@ -83,7 +83,8 @@ Every other setting is a Mautic parameter, set in `config/local.php`.
 The page RGE Studio tag rules, under Channels, lists the rules. The role permission RGE Studio, Tag rules gives view, create, edit, delete or full access to it.
 
 - A rule is for one design tag, in one language or in any language. It gives any of a From name, a From address, a Reply-To address and a category. Tags are compared without case, and a tag cannot hold a comma.
-- The Language list offers only the languages an export can give: languages without a region, and the codes `rge_studio_connector_language_regions` lists. A rule saved earlier with another language must get one of them before it can be saved again.
+- The rule form has three blocks: the design tag, the filters that choose the designs the rule applies to, and the assigned fields it writes into the email. The only filter is the design language, which sets nothing in the email.
+- The Design language list offers only the languages an export can give: languages without a region, and the codes `rge_studio_connector_language_regions` lists. A rule saved earlier with another language must get one of them before it can be saved again.
 - A rule applies when its tag is on the design and its language is the design's language, that language without its region, or any language. For each setting, the rule with the most specific language that gives it wins. A design without a language Mautic knows gets only the rules for any language, whatever language the email already has in Mautic.
 - Settings from different tags combine. When two tags give different values for one setting, it is not set and the email is flagged.
 - The type tags `mautic-campaign` and `mautic-segment` still choose the email type. A rule may use them like any other tag.

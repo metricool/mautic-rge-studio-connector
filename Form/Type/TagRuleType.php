@@ -64,7 +64,7 @@ final class TagRuleType extends AbstractType
         }
 
         $builder->add('tag', TextType::class, [
-            'label'       => 'mautic.rgestudio.tagrules.tag',
+            'label'       => 'mautic.rgestudio.tagrules.tag.field',
             'label_attr'  => ['class' => 'control-label'],
             'attr'        => ['class' => 'form-control', 'tooltip' => 'mautic.rgestudio.tagrules.tag.help'],
             'constraints' => [
