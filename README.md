@@ -96,11 +96,11 @@ The page RGE Studio tag rules, under Channels, lists the rules. The role permiss
 
 ## Code checks
 
-The code passes PHPStan at its highest level (`phpstan.neon`) and Mautic's PHP-CS-Fixer rules (`.php-cs-fixer.php`), with one difference: full docblocks stay, `@return` included. Every function stays under cyclomatic complexity 10 (`phpcs.xml.dist`, PHP_CodeSniffer). The tests (`phpunit.xml.dist`) are measured with mutation testing (`infection.json5`). The behaviour is written as Gherkin features in `features/`.
+The code passes PHPStan at its highest level (`phpstan.neon`) and Mautic's PHP-CS-Fixer rules (`.php-cs-fixer.php`), with one difference: full docblocks stay, `@return` included. Every function stays under cyclomatic complexity 10 (`phpcs.xml.dist`, PHP_CodeSniffer). The tests (`phpunit.xml.dist`) are measured with mutation testing (`infection.json5`). Under Infection each worker, numbered from 1, uses its own test database, the `DB_NAME` database with the worker number added (`mautictest_1`, `mautictest_2` and so on), and its own local config file `config/local_<worker>.php` when Mautic's `config/paths_local.php` is `.github/mutation/paths_local.php`. The behaviour is written as Gherkin features in `features/`.
 
 The checks and the tests run from a Mautic install with its development dependencies, with the plugin in `plugins/RgeStudioConnectorBundle`. The tests run on Mautic 7.2 with `phpunit.xml.dist` and on Mautic 5.2 with `phpunit-mautic5.xml.dist` (PHPUnit 9). The other checks run on Mautic 7.2. PHP_CodeSniffer and Infection are not part of Mautic's development dependencies.
 
-GitHub Actions (`.github/workflows/ci.yml`) run the tests on Mautic 5.2.4 with PHP 8.2 and 8.3, on Mautic 7.2.0 with PHP 8.3, on the latest 7.2 release with PHP 8.2, 8.3 and 8.4 and on Mautic 7.3.0 with PHP 8.3, and the other checks with mutation testing on the latest 7.2 release, for every pull request. The test coverage of every run goes to [Codecov](https://app.codecov.io/gh/metricool/mautic-rge-studio-connector).
+GitHub Actions (`.github/workflows/ci.yml`) run the tests on Mautic 5.2.4 with PHP 8.2 and 8.3, on Mautic 7.2.0 with PHP 8.3, on the latest 7.2 release with PHP 8.2, 8.3 and 8.4 and on Mautic 7.3.0 with PHP 8.3, and the other checks with mutation testing on the latest 7.2 release, for every pull request. Mutation testing runs 4 workers and must finish within 15 minutes. The test coverage of every run goes to [Codecov](https://app.codecov.io/gh/metricool/mautic-rge-studio-connector).
 
 Scenarios tagged `@projects`, `@header-rule` or `@email-version` need Mautic 7.2. Scenarios tagged `@no-projects` or `@no-header-rule` describe Mautic 5.2.
 
