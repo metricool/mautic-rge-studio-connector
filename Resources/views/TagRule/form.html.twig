@@ -7,18 +7,43 @@
     <div class="box-layout">
         <div class="col-md-9 height-auto">
             <div class="pa-md">
-                <p class="text-muted">{% trans %}mautic.rgestudio.tagrules.form_help{% endtrans %}</p>
-                <div class="row">
-                    <div class="col-md-6">{{- form_row(form.tag) -}}</div>
-                    <div class="col-md-6">{{- form_row(form.language) -}}</div>
+                <div class="panel panel-default rge-tag-rule-block" id="rge-tag-rule-tag-block">
+                    <div class="panel-heading">
+                        <h3 class="panel-title">{% trans %}mautic.rgestudio.tagrules.block.tag{% endtrans %}</h3>
+                    </div>
+                    <div class="panel-body">
+                        <p class="text-muted">{% trans %}mautic.rgestudio.tagrules.block.tag.help{% endtrans %}</p>
+                        <div class="row">
+                            <div class="col-md-6">{{- form_row(form.tag) -}}</div>
+                        </div>
+                    </div>
                 </div>
-                <div class="row">
-                    <div class="col-md-6">{{- form_row(form.fromName) -}}</div>
-                    <div class="col-md-6">{{- form_row(form.fromAddress) -}}</div>
+                <div class="panel panel-default rge-tag-rule-block" id="rge-tag-rule-filters-block">
+                    <div class="panel-heading">
+                        <h3 class="panel-title">{% trans %}mautic.rgestudio.tagrules.block.filters{% endtrans %}</h3>
+                    </div>
+                    <div class="panel-body">
+                        <p class="text-muted">{% trans %}mautic.rgestudio.tagrules.block.filters.help{% endtrans %}</p>
+                        <div class="row">
+                            <div class="col-md-6">{{- form_row(form.language) -}}</div>
+                        </div>
+                    </div>
                 </div>
-                <div class="row">
-                    <div class="col-md-6">{{- form_row(form.replyToAddress) -}}</div>
-                    <div class="col-md-6">{{- form_row(form.categoryId) -}}</div>
+                <div class="panel panel-default rge-tag-rule-block" id="rge-tag-rule-assigned-block">
+                    <div class="panel-heading">
+                        <h3 class="panel-title">{% trans %}mautic.rgestudio.tagrules.block.assigned{% endtrans %}</h3>
+                    </div>
+                    <div class="panel-body">
+                        <p class="text-muted">{% trans %}mautic.rgestudio.tagrules.block.assigned.help{% endtrans %}</p>
+                        <div class="row">
+                            <div class="col-md-6">{{- form_row(form.fromName) -}}</div>
+                            <div class="col-md-6">{{- form_row(form.fromAddress) -}}</div>
+                        </div>
+                        <div class="row">
+                            <div class="col-md-6">{{- form_row(form.replyToAddress) -}}</div>
+                            <div class="col-md-6">{{- form_row(form.categoryId) -}}</div>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
