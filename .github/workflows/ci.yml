@@ -229,13 +229,14 @@ jobs:
           DB_PORT: ${{ job.services.database.ports['3306'] }}
         run: php bin/console sass:build --env=test
 
-      - name: Create a database for each Infection worker
+      - name: Give each Infection worker its own database and local config
         env:
           DB_PORT: ${{ job.services.database.ports['3306'] }}
         run: |
-          for worker in $(seq 0 $((INFECTION_THREADS - 1))); do
+          for worker in $(seq 1 "${INFECTION_THREADS}"); do
             mysql --protocol=tcp -h "${DB_HOST}" -P "${DB_PORT}" -u "${DB_USER}" -e "CREATE DATABASE IF NOT EXISTS ${DB_NAME}_${worker}"
           done
+          cp "${PLUGIN_DIR}/.github/mutation/paths_local.php" config/paths_local.php
 
       - name: Infection
         timeout-minutes: 15
