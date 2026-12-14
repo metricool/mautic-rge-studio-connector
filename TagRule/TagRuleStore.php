@@ -53,9 +53,7 @@ class TagRuleStore
      */
     public function allRules(): array
     {
-        $rows = $this->connection()->fetchAllAssociative('SELECT '.self::COLUMNS.' FROM '.$this->rulesTable().' ORDER BY tag, lang, id');
-
-        return $this->rulesFromRows($rows);
+        return $this->rulesWhere(' ORDER BY tag, lang, id');
     }
 
     /**
@@ -71,13 +69,7 @@ class TagRuleStore
             return [];
         }
 
-        $rows = $this->connection()->fetchAllAssociative(
-            'SELECT '.self::COLUMNS.' FROM '.$this->rulesTable().' WHERE tag IN (?) ORDER BY tag, lang, id',
-            [$tags],
-            [ArrayParameterType::STRING]
-        );
-
-        return $this->rulesFromRows($rows);
+        return $this->rulesWhere(' WHERE tag IN (?) ORDER BY tag, lang, id', [$tags], [ArrayParameterType::STRING]);
     }
 
     /**
@@ -89,9 +81,7 @@ class TagRuleStore
      */
     public function ruleById(int $id): ?TagRule
     {
-        $row = $this->connection()->fetchAssociative('SELECT '.self::COLUMNS.' FROM '.$this->rulesTable().' WHERE id = ?', [$id]);
-
-        return false === $row ? null : $this->rulesFromRows([$row])[0];
+        return $this->rulesWhere(' WHERE id = ?', [$id])[0] ?? null;
     }
 
     /**
@@ -157,7 +147,8 @@ class TagRuleStore
     }
 
     /**
-     * Delete one rule and its segments, in one transaction.
+     * Delete one rule and its segments, in one transaction. The rule's row goes first, so the delete locks the rows in
+     * the same order as an update of the rule.
      *
      * @param int $id Rule id
      *
@@ -166,9 +157,10 @@ class TagRuleStore
     public function deleteRule(int $id): bool
     {
         return $this->connection()->transactional(function (Connection $connection) use ($id): bool {
+            $isRuleDeleted = $connection->delete($this->rulesTable(), ['id' => $id]) > 0;
             $connection->delete($this->ruleSegmentsTable(), ['rule_id' => $id]);
 
-            return $connection->delete($this->rulesTable(), ['id' => $id]) > 0;
+            return $isRuleDeleted;
         });
     }
 
@@ -238,6 +230,25 @@ class TagRuleStore
             ]
         );
         $this->replaceSegmentIds($this->emailSegmentsTable(), 'email_id', $emailId, $values->segmentIds());
+    }
+
+    /**
+     * Rules the SQL after the table name selects, each with its segments, read in one transaction so the rules and their
+     * segments come from the same moment.
+     *
+     * @param string          $sqlAfterTable SQL after the table name: the condition and the order
+     * @param list<mixed>     $parameters    Values of its placeholders
+     * @param array<int, int> $types         Types of its placeholders that hold lists, ArrayParameterType constants
+     *
+     * @return list<TagRule>
+     */
+    private function rulesWhere(string $sqlAfterTable, array $parameters = [], array $types = []): array
+    {
+        return $this->connection()->transactional(function (Connection $connection) use ($sqlAfterTable, $parameters, $types): array {
+            $rows = $connection->fetchAllAssociative('SELECT '.self::COLUMNS.' FROM '.$this->rulesTable().$sqlAfterTable, $parameters, $types);
+
+            return $this->rulesFromRows($rows);
+        });
     }
 
     /**
