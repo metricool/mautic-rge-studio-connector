@@ -49,7 +49,7 @@ class RuleValuesWriter
         $keptValues = RuleValues::none();
         foreach (RuleValues::FIELDS as $field) {
             $keptValue = RuleValues::SEGMENT_IDS === $field
-                ? $this->writeSegments($email, $ruleValues, $previousValues, $problems)
+                ? $this->writeSegments($email, $ruleValues, $previousValues, $problems, $isEmailSavedSinceLastWrite)
                 : $this->writeValue($email, $field, $ruleValues, $previousValues, $problems, $isEmailSavedSinceLastWrite);
             $keptValues = $keptValues->with($field, $keptValue);
         }
@@ -91,29 +91,36 @@ class RuleValuesWriter
      * The segments count as one setting. They are the rules' when they are the segments the rules wrote last time, none
      * when the rules wrote none, and they are then replaced with the segments the rules give now. Segments changed by
      * hand in Mautic, emptied included, stay, and the rules' earlier segments are kept for them. Segments equal to the
-     * ones the rules give now become the rules' again. A deleted segment counts on neither side, so deleting a segment
-     * is no hand change. A segment the rules give that no longer exists or is unpublished is not added and is reported.
-     * A campaign email gets no segments, as Mautic removes them when it saves one, so the rules keep none for it.
+     * ones the rules give now become the rules' again. Deleting a segment removes it from its emails without saving
+     * them, so while the email was not saved since the rules last wrote into it, a deleted segment counts on neither
+     * side and is no hand change. Once the email was saved, the rules' earlier segments are compared as they were
+     * written, so segments set or emptied by hand stay, and when one of the rules' segments was deleted,
+     * RuleValues::DELETED_SEGMENT_ID is kept with them, so they stay on every later export too. A segment the rules give
+     * that no longer exists or is unpublished is not added and is reported. A campaign email gets no segments, as Mautic
+     * removes them when it saves one, so the rules keep none for it.
      *
-     * @param Email                       $email          Email being saved
-     * @param RuleValues                  $ruleValues     Settings the tag rules give now
-     * @param RuleValues                  $previousValues Settings the tag rules wrote into this email last time
-     * @param array<string, list<string>> $problems       Problems by marker kind, added to
+     * @param Email                       $email                      Email being saved
+     * @param RuleValues                  $ruleValues                 Settings the tag rules give now
+     * @param RuleValues                  $previousValues             Settings the tag rules wrote into this email last time
+     * @param array<string, list<string>> $problems                   Problems by marker kind, added to
+     * @param bool                        $isEmailSavedSinceLastWrite Whether the email was saved after the rules last wrote into it
      *
      * @return string
      */
-    private function writeSegments(Email $email, RuleValues $ruleValues, RuleValues $previousValues, array &$problems): string
+    private function writeSegments(Email $email, RuleValues $ruleValues, RuleValues $previousValues, array &$problems, bool $isEmailSavedSinceLastWrite): string
     {
         if (EmailImporter::SEGMENT_EMAIL !== $email->getEmailType()) {
             return '';
         }
 
-        $emailSegmentIds = $this->segmentIds($this->existingSegments($email->getLists()));
-        $ownedSegmentIds = $this->segmentIds($this->existingSegments($this->segmentsById($previousValues->segmentIds())));
-        $ruleSegments    = $this->publishedSegments($this->existingSegments($this->segmentsById($ruleValues->segmentIds())));
-        $ruleSegmentIds  = $this->segmentIds($ruleSegments);
+        $previousSegmentIds = $previousValues->segmentIds();
+        $existingSegmentIds = $this->existingSegmentIds($previousSegmentIds);
+        $ownedSegmentIds    = $isEmailSavedSinceLastWrite ? $previousSegmentIds : $existingSegmentIds;
+        $emailSegmentIds    = $this->segmentIds($this->existingSegments($email->getLists()));
+        $ruleSegments       = $this->publishedSegments($this->existingSegments($this->segmentsById($ruleValues->segmentIds())));
+        $ruleSegmentIds     = $this->segmentIds($ruleSegments);
         if ($emailSegmentIds !== $ownedSegmentIds && ([] === $emailSegmentIds || $emailSegmentIds !== $ruleSegmentIds)) {
-            return implode(',', $ownedSegmentIds);
+            return implode(',', $existingSegmentIds === $previousSegmentIds ? $previousSegmentIds : [RuleValues::DELETED_SEGMENT_ID, ...$existingSegmentIds]);
         }
 
         foreach (array_diff($ruleValues->segmentIds(), $ruleSegmentIds) as $segmentId) {
@@ -122,6 +129,21 @@ class RuleValuesWriter
         $email->setLists($ruleSegments);
 
         return implode(',', $ruleSegmentIds);
+    }
+
+    /**
+     * The segment ids the rules wrote that still exist, in ascending order: DELETED_SEGMENT_ID, and the ids of segments
+     * that were not deleted.
+     *
+     * @param list<int> $segmentIds Segment ids the rules wrote, in ascending order
+     *
+     * @return list<int>
+     */
+    private function existingSegmentIds(array $segmentIds): array
+    {
+        $deletedMarkerIds = in_array(RuleValues::DELETED_SEGMENT_ID, $segmentIds, true) ? [RuleValues::DELETED_SEGMENT_ID] : [];
+
+        return [...$deletedMarkerIds, ...$this->segmentIds($this->existingSegments($this->segmentsById($segmentIds)))];
     }
 
     /**

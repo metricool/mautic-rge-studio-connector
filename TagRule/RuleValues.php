@@ -23,6 +23,12 @@ final class RuleValues
     public const DELETED_CATEGORY_ID = 0;
 
     /**
+     * Segment id kept with the rules' last write when a segment they wrote was deleted while the email's segments were
+     * set or emptied by hand. It matches no segment, so the hand segments stay.
+     */
+    public const DELETED_SEGMENT_ID = 0;
+
+    /**
      * Build the values.
      *
      * @param array<string, string|int|null> $values     Value per field, keyed by the FIELDS constants
@@ -69,12 +75,25 @@ final class RuleValues
      */
     public static function segmentIdList(mixed $value): array
     {
+        return self::idList($value, 1);
+    }
+
+    /**
+     * Ids a value holds: the whole numbers from the lowest id up, once each, in ascending order.
+     *
+     * @param mixed $value    Ids joined by commas, or a list of ids
+     * @param int   $lowestId Lowest id kept
+     *
+     * @return list<int>
+     */
+    private static function idList(mixed $value, int $lowestId): array
+    {
         $parts = is_array($value) ? $value : explode(',', is_scalar($value) ? (string) $value : '');
         $ids   = [];
         foreach ($parts as $part) {
             $text = is_scalar($part) ? trim((string) $part) : '';
             $id   = (int) $text;
-            if (1 === preg_match('/^\d+$/', $text) && $id > 0) {
+            if (1 === preg_match('/^\d+$/', $text) && $id >= $lowestId) {
                 $ids[$id] = $id;
             }
         }
@@ -114,13 +133,13 @@ final class RuleValues
     }
 
     /**
-     * Segment ids of the segments field, in ascending order, none when it has no value.
+     * Segment ids of the segments field, DELETED_SEGMENT_ID included, in ascending order, none when it has no value.
      *
      * @return list<int>
      */
     public function segmentIds(): array
     {
-        return self::segmentIdList($this->value(self::SEGMENT_IDS));
+        return self::idList($this->value(self::SEGMENT_IDS), self::DELETED_SEGMENT_ID);
     }
 
     /**
@@ -156,7 +175,7 @@ final class RuleValues
 
     /**
      * Value as stored: a whole number for the category, DELETED_CATEGORY_ID included, the segment ids in ascending order
-     * joined by commas, trimmed text for the others, null when empty.
+     * joined by commas, DELETED_SEGMENT_ID included, trimmed text for the others, null when empty.
      *
      * @param string $field Field the value is for
      * @param mixed  $value Value to clean
@@ -170,7 +189,7 @@ final class RuleValues
         }
 
         if (self::SEGMENT_IDS === $field) {
-            $segmentIds = self::segmentIdList($value);
+            $segmentIds = self::idList($value, self::DELETED_SEGMENT_ID);
 
             return [] === $segmentIds ? null : implode(',', $segmentIds);
         }

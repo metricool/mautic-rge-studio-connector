@@ -105,9 +105,24 @@ final class RuleValuesTest extends TestCase
 
         self::assertSame('2,10', RuleValues::fromRow([RuleValues::SEGMENT_IDS => '10,2'])->value(RuleValues::SEGMENT_IDS));
         self::assertNull(RuleValues::fromRow([RuleValues::SEGMENT_IDS => []])->value(RuleValues::SEGMENT_IDS));
-        self::assertNull(RuleValues::fromRow([RuleValues::SEGMENT_IDS => '0'])->value(RuleValues::SEGMENT_IDS));
+        self::assertNull(RuleValues::fromRow([RuleValues::SEGMENT_IDS => '-1'])->value(RuleValues::SEGMENT_IDS));
         self::assertSame([], RuleValues::none()->segmentIds());
         self::assertSame([4, 9], RuleValues::none()->with(RuleValues::SEGMENT_IDS, '9,4')->segmentIds());
+    }
+
+    /**
+     * The stored segments keep the deleted segment mark, zero, which a list of segment ids never holds.
+     *
+     * @return void
+     */
+    public function testStoredSegmentsKeepTheDeletedSegmentMark(): void
+    {
+        $values = RuleValues::fromRow([RuleValues::SEGMENT_IDS => [7, RuleValues::DELETED_SEGMENT_ID]]);
+
+        self::assertSame('0,7', $values->value(RuleValues::SEGMENT_IDS));
+        self::assertSame([RuleValues::DELETED_SEGMENT_ID, 7], $values->segmentIds());
+        self::assertSame('0', RuleValues::fromRow([RuleValues::SEGMENT_IDS => '0'])->value(RuleValues::SEGMENT_IDS));
+        self::assertSame([7], RuleValues::segmentIdList($values->value(RuleValues::SEGMENT_IDS)));
     }
 
     /**

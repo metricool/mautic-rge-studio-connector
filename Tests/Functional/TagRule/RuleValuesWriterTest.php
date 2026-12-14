@@ -396,8 +396,8 @@ final class RuleValuesWriterTest extends MauticMysqlTestCase
     }
 
     /**
-     * A segment the rules wrote that was deleted since, which removes it from its emails, is no hand change: the email
-     * gets the segments the rules give now.
+     * A segment the rules wrote that was deleted since, which removes it from its emails without saving them, is no hand
+     * change while the email was not saved since: the email gets the segments the rules give now.
      *
      * @return void
      */
@@ -416,11 +416,61 @@ final class RuleValuesWriterTest extends MauticMysqlTestCase
             $email,
             $this->segmentValues([$kept, $new]),
             RuleValues::fromRow([RuleValues::SEGMENT_IDS => [$kept->getId(), $deletedId]]),
-            $problems
+            $problems,
+            false
         );
 
         self::assertSame($this->segmentIdsOf([$kept, $new]), $this->emailSegmentIds($email));
         self::assertSame($this->segmentIdsOf([$kept, $new]), $keptValues->segmentIds());
+        self::assertSame($this->problems(), $problems);
+    }
+
+    /**
+     * Once the email was saved after the rules wrote into it, segments emptied or set by hand stay when the rules'
+     * segment was deleted meanwhile, on every later export: the deletion is kept as DELETED_SEGMENT_ID, which no email
+     * segment matches. Hand segments equal to the rules' become theirs again.
+     *
+     * @return void
+     */
+    public function testHandSegmentsStayAfterTheRulesSegmentIsDeleted(): void
+    {
+        $deleted   = $this->segment('Deleted');
+        $deletedId = (int) $deleted->getId();
+        $kept      = $this->segment('Kept');
+        $new       = $this->segment('New');
+        $this->em->remove($deleted);
+        $this->em->flush();
+        $writer   = new RuleValuesWriter($this->em);
+        $rules    = $this->segmentValues([$new]);
+        $email    = $this->segmentEmail([]);
+        $problems = $this->problems();
+
+        $keptValues = $writer->write($email, $rules, RuleValues::fromRow([RuleValues::SEGMENT_IDS => [$deletedId]]), $problems);
+
+        self::assertSame([], $this->emailSegmentIds($email));
+        self::assertSame([RuleValues::DELETED_SEGMENT_ID], $keptValues->segmentIds());
+
+        $keptValues = $writer->write($email, $rules, $keptValues, $problems, false);
+
+        self::assertSame([], $this->emailSegmentIds($email));
+        self::assertSame([RuleValues::DELETED_SEGMENT_ID], $keptValues->segmentIds());
+
+        $email      = $this->segmentEmail([$kept]);
+        $keptValues = $writer->write($email, $rules, RuleValues::fromRow([RuleValues::SEGMENT_IDS => [$deletedId, $kept->getId()]]), $problems);
+
+        self::assertSame($this->segmentIdsOf([$kept]), $this->emailSegmentIds($email));
+        self::assertSame([RuleValues::DELETED_SEGMENT_ID, (int) $kept->getId()], $keptValues->segmentIds());
+
+        $keptValues = $writer->write($email, $rules, $keptValues, $problems, false);
+
+        self::assertSame($this->segmentIdsOf([$kept]), $this->emailSegmentIds($email));
+        self::assertSame([RuleValues::DELETED_SEGMENT_ID, (int) $kept->getId()], $keptValues->segmentIds());
+
+        $email->setLists([$new]);
+        $keptValues = $writer->write($email, $rules, $keptValues, $problems, false);
+
+        self::assertSame($this->segmentIdsOf([$new]), $this->emailSegmentIds($email));
+        self::assertSame($this->segmentIdsOf([$new]), $keptValues->segmentIds());
         self::assertSame($this->problems(), $problems);
     }
 
