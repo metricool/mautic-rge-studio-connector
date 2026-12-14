@@ -25,7 +25,7 @@ final class TagRuleFormLayoutTest extends MauticMysqlTestCase
         self::assertSame(['Design tag', 'Filters', 'Assigned fields'], $blocks->each(static fn (Crawler $block): string => trim($block->filter('.panel-title')->text())));
         self::assertSame(['tag_rule_tag'], $this->fieldIds($blocks->eq(0)));
         self::assertSame(['tag_rule_language'], $this->fieldIds($blocks->eq(1)));
-        self::assertSame(['tag_rule_fromName', 'tag_rule_fromAddress', 'tag_rule_replyToAddress', 'tag_rule_categoryId'], $this->fieldIds($blocks->eq(2)));
+        self::assertSame(['tag_rule_fromName', 'tag_rule_fromAddress', 'tag_rule_replyToAddress', 'tag_rule_categoryId', 'tag_rule_segmentIds'], $this->fieldIds($blocks->eq(2)));
         self::assertSame('Design language', trim($crawler->filter('label[for="tag_rule_language"]')->text()));
     }
 
