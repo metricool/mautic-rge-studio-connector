@@ -12,14 +12,21 @@ final class RuleValues
     public const FROM_ADDRESS     = 'from_address';
     public const REPLY_TO_ADDRESS = 'reply_to_address';
     public const CATEGORY_ID      = 'category_id';
+    public const SEGMENT_IDS      = 'segment_ids';
 
-    public const FIELDS = [self::FROM_NAME, self::FROM_ADDRESS, self::REPLY_TO_ADDRESS, self::CATEGORY_ID];
+    public const FIELDS = [self::FROM_NAME, self::FROM_ADDRESS, self::REPLY_TO_ADDRESS, self::CATEGORY_ID, self::SEGMENT_IDS];
 
     /**
      * Category id kept as the rules' last write when the category they wrote was deleted while the email's category was
      * set or emptied by hand. It matches no category and no empty category, so the hand category stays.
      */
     public const DELETED_CATEGORY_ID = 0;
+
+    /**
+     * Segment id kept with the rules' last write when a segment they wrote was deleted while the email's segments were
+     * set or emptied by hand. It matches no segment, so the hand segments stay.
+     */
+    public const DELETED_SEGMENT_ID = 0;
 
     /**
      * Build the values.
@@ -55,7 +62,44 @@ final class RuleValues
             self::FROM_ADDRESS     => $rule->getFromAddress(),
             self::REPLY_TO_ADDRESS => $rule->getReplyToAddress(),
             self::CATEGORY_ID      => $rule->getCategoryId(),
+            self::SEGMENT_IDS      => $rule->getSegmentIds(),
         ], [$rule->label()]);
+    }
+
+    /**
+     * Segment ids a value of the segments field holds: the whole numbers above zero, once each, in ascending order.
+     *
+     * @param mixed $value Ids joined by commas, or a list of ids
+     *
+     * @return list<int>
+     */
+    public static function segmentIdList(mixed $value): array
+    {
+        return self::idList($value, 1);
+    }
+
+    /**
+     * Ids a value holds: the whole numbers from the lowest id up, once each, in ascending order.
+     *
+     * @param mixed $value    Ids joined by commas, or a list of ids
+     * @param int   $lowestId Lowest id kept
+     *
+     * @return list<int>
+     */
+    private static function idList(mixed $value, int $lowestId): array
+    {
+        $parts = is_array($value) ? $value : explode(',', is_scalar($value) ? (string) $value : '');
+        $ids   = [];
+        foreach ($parts as $part) {
+            $text = is_scalar($part) ? trim((string) $part) : '';
+            $id   = (int) $text;
+            if (1 === preg_match('/^\d+$/', $text) && $id >= $lowestId) {
+                $ids[$id] = $id;
+            }
+        }
+        ksort($ids);
+
+        return array_values($ids);
     }
 
     /**
@@ -86,6 +130,16 @@ final class RuleValues
     public function value(string $field): string|int|null
     {
         return $this->values[$field] ?? null;
+    }
+
+    /**
+     * Segment ids of the segments field, DELETED_SEGMENT_ID included, in ascending order, none when it has no value.
+     *
+     * @return list<int>
+     */
+    public function segmentIds(): array
+    {
+        return self::idList($this->value(self::SEGMENT_IDS), self::DELETED_SEGMENT_ID);
     }
 
     /**
@@ -120,8 +174,8 @@ final class RuleValues
     }
 
     /**
-     * Value as stored: a whole number for the category, DELETED_CATEGORY_ID included, trimmed text for the others, null
-     * when empty.
+     * Value as stored: a whole number for the category, DELETED_CATEGORY_ID included, the segment ids in ascending order
+     * joined by commas, DELETED_SEGMENT_ID included, trimmed text for the others, null when empty.
      *
      * @param string $field Field the value is for
      * @param mixed  $value Value to clean
@@ -132,6 +186,12 @@ final class RuleValues
     {
         if (self::CATEGORY_ID === $field) {
             return is_numeric($value) && $value >= self::DELETED_CATEGORY_ID ? (int) $value : null;
+        }
+
+        if (self::SEGMENT_IDS === $field) {
+            $segmentIds = self::idList($value, self::DELETED_SEGMENT_ID);
+
+            return [] === $segmentIds ? null : implode(',', $segmentIds);
         }
 
         $text = is_scalar($value) ? trim((string) $value) : '';

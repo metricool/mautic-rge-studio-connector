@@ -11,15 +11,17 @@ use Mautic\PluginBundle\Event\PluginInstallEvent;
 use Mautic\PluginBundle\Event\PluginUpdateEvent;
 use Mautic\PluginBundle\PluginEvents;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\DesignLink;
+use MauticPlugin\RgeStudioConnectorBundle\Entity\EmailRuleSegment;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\EmailRuleValues;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\TagRule;
+use MauticPlugin\RgeStudioConnectorBundle\Entity\TagRuleSegment;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 
 final class PluginTableSubscriber implements EventSubscriberInterface
 {
     public const BUNDLE = 'RgeStudioConnectorBundle';
 
-    public const ENTITIES = [DesignLink::class, TagRule::class, EmailRuleValues::class];
+    public const ENTITIES = [DesignLink::class, TagRule::class, EmailRuleValues::class, TagRuleSegment::class, EmailRuleSegment::class];
 
     /**
      * Build the subscriber.

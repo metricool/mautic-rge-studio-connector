@@ -9,8 +9,10 @@ use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\TableNotFoundException;
 use Doctrine\ORM\EntityManagerInterface;
 use Mautic\EmailBundle\Entity\Email;
+use MauticPlugin\RgeStudioConnectorBundle\Entity\EmailRuleSegment;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\EmailRuleValues;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\TagRule;
+use MauticPlugin\RgeStudioConnectorBundle\Entity\TagRuleSegment;
 use MauticPlugin\RgeStudioConnectorBundle\Import\ConnectorConfigurationException;
 
 class TagRuleStore
@@ -35,7 +37,7 @@ class TagRuleStore
      */
     public function checkTables(): void
     {
-        foreach ([$this->rulesTable(), $this->valuesTable()] as $table) {
+        foreach ([$this->rulesTable(), $this->valuesTable(), $this->ruleSegmentsTable(), $this->emailSegmentsTable()] as $table) {
             try {
                 $this->connection()->fetchOne('SELECT 1 FROM '.$table.' LIMIT 1');
             } catch (TableNotFoundException) {
@@ -51,9 +53,7 @@ class TagRuleStore
      */
     public function allRules(): array
     {
-        $rows = $this->connection()->fetchAllAssociative('SELECT '.self::COLUMNS.' FROM '.$this->rulesTable().' ORDER BY tag, lang, id');
-
-        return array_map(static fn (array $row): TagRule => TagRule::fromRow($row), $rows);
+        return $this->rulesWhere(' ORDER BY tag, lang, id');
     }
 
     /**
@@ -69,13 +69,7 @@ class TagRuleStore
             return [];
         }
 
-        $rows = $this->connection()->fetchAllAssociative(
-            'SELECT '.self::COLUMNS.' FROM '.$this->rulesTable().' WHERE tag IN (?) ORDER BY tag, lang, id',
-            [$tags],
-            [ArrayParameterType::STRING]
-        );
-
-        return array_map(static fn (array $row): TagRule => TagRule::fromRow($row), $rows);
+        return $this->rulesWhere(' WHERE tag IN (?) ORDER BY tag, lang, id', [$tags], [ArrayParameterType::STRING]);
     }
 
     /**
@@ -87,9 +81,7 @@ class TagRuleStore
      */
     public function ruleById(int $id): ?TagRule
     {
-        $row = $this->connection()->fetchAssociative('SELECT '.self::COLUMNS.' FROM '.$this->rulesTable().' WHERE id = ?', [$id]);
-
-        return false === $row ? null : TagRule::fromRow($row);
+        return $this->rulesWhere(' WHERE id = ?', [$id])[0] ?? null;
     }
 
     /**
@@ -111,7 +103,7 @@ class TagRuleStore
     }
 
     /**
-     * Insert a new rule.
+     * Insert a new rule with its segments, in one transaction.
      *
      * @param TagRule            $rule     Rule to insert
      * @param string             $userName Name of the Mautic user saving it
@@ -121,13 +113,18 @@ class TagRuleStore
      */
     public function insertRule(TagRule $rule, string $userName, \DateTimeImmutable $now): int
     {
-        $this->connection()->insert($this->rulesTable(), $this->ruleRow($rule, $userName, $now));
+        return $this->connection()->transactional(function (Connection $connection) use ($rule, $userName, $now): int {
+            $connection->insert($this->rulesTable(), $this->ruleRow($rule, $userName, $now));
+            $id = (int) $connection->lastInsertId();
+            $this->replaceSegmentIds($this->ruleSegmentsTable(), 'rule_id', $id, $rule->getSegmentIds());
 
-        return (int) $this->connection()->lastInsertId();
+            return $id;
+        });
     }
 
     /**
-     * Update an existing rule.
+     * Update an existing rule and replace its segments, in one transaction. The update locks the rule's row, so a delete
+     * at the same moment waits for it.
      *
      * @param TagRule            $rule     Rule to update, with its id
      * @param string             $userName Name of the Mautic user saving it
@@ -137,14 +134,21 @@ class TagRuleStore
      */
     public function updateRule(TagRule $rule, string $userName, \DateTimeImmutable $now): bool
     {
-        $id          = (int) $rule->getId();
-        $changedRows = $this->connection()->update($this->rulesTable(), $this->ruleRow($rule, $userName, $now), ['id' => $id]);
+        return $this->connection()->transactional(function (Connection $connection) use ($rule, $userName, $now): bool {
+            $id          = (int) $rule->getId();
+            $changedRows = $connection->update($this->rulesTable(), $this->ruleRow($rule, $userName, $now), ['id' => $id]);
+            $ruleExists  = (int) $changedRows > 0 || false !== $connection->fetchOne('SELECT 1 FROM '.$this->rulesTable().' WHERE id = ?', [$id]);
+            if ($ruleExists) {
+                $this->replaceSegmentIds($this->ruleSegmentsTable(), 'rule_id', $id, $rule->getSegmentIds());
+            }
 
-        return (int) $changedRows > 0 || false !== $this->connection()->fetchOne('SELECT 1 FROM '.$this->rulesTable().' WHERE id = ?', [$id]);
+            return $ruleExists;
+        });
     }
 
     /**
-     * Delete one rule.
+     * Delete one rule and its segments, in one transaction. The rule's row goes first, so the delete locks the rows in
+     * the same order as an update of the rule.
      *
      * @param int $id Rule id
      *
@@ -152,7 +156,12 @@ class TagRuleStore
      */
     public function deleteRule(int $id): bool
     {
-        return $this->connection()->delete($this->rulesTable(), ['id' => $id]) > 0;
+        return $this->connection()->transactional(function (Connection $connection) use ($id): bool {
+            $isRuleDeleted = $connection->delete($this->rulesTable(), ['id' => $id]) > 0;
+            $connection->delete($this->ruleSegmentsTable(), ['rule_id' => $id]);
+
+            return $isRuleDeleted;
+        });
     }
 
     /**
@@ -168,8 +177,9 @@ class TagRuleStore
             'SELECT from_name, from_address, reply_to_address, category_id FROM '.$this->valuesTable().' WHERE email_id = ?',
             [$emailId]
         );
+        $segmentIds = $this->connection()->fetchFirstColumn('SELECT segment_id FROM '.$this->emailSegmentsTable().' WHERE email_id = ?', [$emailId]);
 
-        return false === $row ? RuleValues::none() : RuleValues::fromRow($row);
+        return RuleValues::fromRow([RuleValues::SEGMENT_IDS => $segmentIds] + (false === $row ? [] : $row));
     }
 
     /**
@@ -194,7 +204,8 @@ class TagRuleStore
     }
 
     /**
-     * Keep the settings the tag rules wrote into an email, replacing the ones kept before.
+     * Keep the settings the tag rules wrote into an email, segments included, replacing the ones kept before. Run it
+     * inside the import transaction.
      *
      * @param int                $emailId Email id
      * @param RuleValues         $values  Settings written
@@ -218,6 +229,77 @@ class TagRuleStore
                 $now->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
             ]
         );
+        $this->replaceSegmentIds($this->emailSegmentsTable(), 'email_id', $emailId, $values->segmentIds());
+    }
+
+    /**
+     * Rules the SQL after the table name selects, each with its segments, read in one transaction so the rules and their
+     * segments come from the same moment.
+     *
+     * @param string          $sqlAfterTable SQL after the table name: the condition and the order
+     * @param list<mixed>     $parameters    Values of its placeholders
+     * @param array<int, int> $types         Types of its placeholders that hold lists, ArrayParameterType constants
+     *
+     * @return list<TagRule>
+     */
+    private function rulesWhere(string $sqlAfterTable, array $parameters = [], array $types = []): array
+    {
+        return $this->connection()->transactional(function (Connection $connection) use ($sqlAfterTable, $parameters, $types): array {
+            $rows = $connection->fetchAllAssociative('SELECT '.self::COLUMNS.' FROM '.$this->rulesTable().$sqlAfterTable, $parameters, $types);
+
+            return $this->rulesFromRows($rows);
+        });
+    }
+
+    /**
+     * Rules built from rows of their table, each with its segments.
+     *
+     * @param list<array<string, mixed>> $rows Rows with every column of the rules table
+     *
+     * @return list<TagRule>
+     */
+    private function rulesFromRows(array $rows): array
+    {
+        $rules = array_map(static fn (array $row): TagRule => TagRule::fromRow($row), $rows);
+        if ([] === $rules) {
+            return [];
+        }
+
+        $segmentIdsByRule = [];
+        $segmentRows      = $this->connection()->fetchAllAssociative(
+            'SELECT rule_id, segment_id FROM '.$this->ruleSegmentsTable().' WHERE rule_id IN (?)',
+            [array_map(static fn (TagRule $rule): int => (int) $rule->getId(), $rules)],
+            [ArrayParameterType::INTEGER]
+        );
+        foreach ($segmentRows as $segmentRow) {
+            $ruleId = $segmentRow['rule_id'];
+            if (is_numeric($ruleId)) {
+                $segmentIdsByRule[(int) $ruleId][] = $segmentRow['segment_id'];
+            }
+        }
+        foreach ($rules as $rule) {
+            $rule->setSegmentIds($segmentIdsByRule[(int) $rule->getId()] ?? []);
+        }
+
+        return $rules;
+    }
+
+    /**
+     * Replace the segment ids kept for one rule or one email.
+     *
+     * @param string    $table      Segments table
+     * @param string    $keyColumn  Column of the rule or email id
+     * @param int       $key        Rule or email id
+     * @param list<int> $segmentIds Segment ids to keep
+     *
+     * @return void
+     */
+    private function replaceSegmentIds(string $table, string $keyColumn, int $key, array $segmentIds): void
+    {
+        $this->connection()->delete($table, [$keyColumn => $key]);
+        foreach ($segmentIds as $segmentId) {
+            $this->connection()->insert($table, [$keyColumn => $key, 'segment_id' => $segmentId]);
+        }
     }
 
     /**
@@ -261,6 +343,26 @@ class TagRuleStore
     private function valuesTable(): string
     {
         return $this->entityManager->getClassMetadata(EmailRuleValues::class)->getTableName();
+    }
+
+    /**
+     * Rule segments table name with Mautic's prefix.
+     *
+     * @return string
+     */
+    private function ruleSegmentsTable(): string
+    {
+        return $this->entityManager->getClassMetadata(TagRuleSegment::class)->getTableName();
+    }
+
+    /**
+     * Written segments table name with Mautic's prefix.
+     *
+     * @return string
+     */
+    private function emailSegmentsTable(): string
+    {
+        return $this->entityManager->getClassMetadata(EmailRuleSegment::class)->getTableName();
     }
 
     /**

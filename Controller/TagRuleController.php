@@ -9,6 +9,7 @@ use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Mautic\CategoryBundle\Entity\Category;
 use Mautic\CoreBundle\Controller\AbstractFormController;
+use Mautic\LeadBundle\Model\ListModel;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\TagRule;
 use MauticPlugin\RgeStudioConnectorBundle\Form\Type\TagRuleType;
 use MauticPlugin\RgeStudioConnectorBundle\Security\Permissions\RgeStudioPermissions;
@@ -35,10 +36,11 @@ final class TagRuleController extends AbstractFormController
      *
      * @param TagRuleStore           $store         Tag rule tables
      * @param EntityManagerInterface $entityManager Entity manager that loads the categories
+     * @param ListModel              $segmentModel  Mautic segment model that lists the segments the user may pick
      *
      * @return Response
      */
-    public function indexAction(TagRuleStore $store, EntityManagerInterface $entityManager): Response
+    public function indexAction(TagRuleStore $store, EntityManagerInterface $entityManager, ListModel $segmentModel): Response
     {
         $this->requirePermission(RgeStudioPermissions::VIEW);
 
@@ -53,6 +55,7 @@ final class TagRuleController extends AbstractFormController
             'viewParameters' => [
                 'rules'      => $rules,
                 'categories' => array_flip($this->categoryChoices($entityManager)),
+                'segments'   => array_flip($this->segmentChoices($segmentModel)),
                 'canCreate'  => $this->security->isGranted(RgeStudioPermissions::CREATE),
                 'canEdit'    => $this->security->isGranted(RgeStudioPermissions::EDIT),
                 'canDelete'  => $this->security->isGranted(RgeStudioPermissions::DELETE),
@@ -68,17 +71,18 @@ final class TagRuleController extends AbstractFormController
      * @param Request                $request       Current request
      * @param TagRuleStore           $store         Tag rule tables
      * @param EntityManagerInterface $entityManager Entity manager that loads the categories
+     * @param ListModel              $segmentModel  Mautic segment model that lists the segments the user may pick
      * @param FormFactoryInterface   $formFactory   Form factory
      *
      * @return Response
      */
-    public function newAction(Request $request, TagRuleStore $store, EntityManagerInterface $entityManager, FormFactoryInterface $formFactory): Response
+    public function newAction(Request $request, TagRuleStore $store, EntityManagerInterface $entityManager, ListModel $segmentModel, FormFactoryInterface $formFactory): Response
     {
         $this->requirePermission(RgeStudioPermissions::CREATE);
 
-        return $this->responseUnlessTablesMissing(function () use ($request, $store, $entityManager, $formFactory): Response {
+        return $this->responseUnlessTablesMissing(function () use ($request, $store, $entityManager, $segmentModel, $formFactory): Response {
             $rule = new TagRule();
-            $form = $this->ruleForm($rule, $this->generateUrl(self::ROUTE_NEW), $entityManager, $formFactory);
+            $form = $this->ruleForm($rule, $this->generateUrl(self::ROUTE_NEW), $entityManager, $segmentModel, $formFactory);
 
             return $this->handleForm($request, $rule, $form, $store);
         });
@@ -92,22 +96,23 @@ final class TagRuleController extends AbstractFormController
      * @param int                    $objectId      Rule id
      * @param TagRuleStore           $store         Tag rule tables
      * @param EntityManagerInterface $entityManager Entity manager that loads the categories
+     * @param ListModel              $segmentModel  Mautic segment model that lists the segments the user may pick
      * @param FormFactoryInterface   $formFactory   Form factory
      *
      * @return Response
      */
-    public function editAction(Request $request, int $objectId, TagRuleStore $store, EntityManagerInterface $entityManager, FormFactoryInterface $formFactory): Response
+    public function editAction(Request $request, int $objectId, TagRuleStore $store, EntityManagerInterface $entityManager, ListModel $segmentModel, FormFactoryInterface $formFactory): Response
     {
         $this->requirePermission(RgeStudioPermissions::EDIT);
 
-        return $this->responseUnlessTablesMissing(function () use ($request, $objectId, $store, $entityManager, $formFactory): Response {
+        return $this->responseUnlessTablesMissing(function () use ($request, $objectId, $store, $entityManager, $segmentModel, $formFactory): Response {
             $rule = $store->ruleById($objectId);
             if (null === $rule && !$request->isMethod('POST')) {
                 return $this->listRedirect('mautic.rgestudio.tagrules.not_found', ['%id%' => $objectId], 'error');
             }
 
             $rule ??= TagRule::fromRow(['id' => $objectId]);
-            $form = $this->ruleForm($rule, $this->generateUrl(self::ROUTE_EDIT, ['objectId' => $objectId]), $entityManager, $formFactory);
+            $form = $this->ruleForm($rule, $this->generateUrl(self::ROUTE_EDIT, ['objectId' => $objectId]), $entityManager, $segmentModel, $formFactory);
 
             return $this->handleForm($request, $rule, $form, $store);
         });
@@ -180,15 +185,17 @@ final class TagRuleController extends AbstractFormController
      * @param TagRule                $rule          Rule the form edits
      * @param string                 $pageUrl       Address of the page that shows the form
      * @param EntityManagerInterface $entityManager Entity manager that loads the categories
+     * @param ListModel              $segmentModel  Mautic segment model that lists the segments the user may pick
      * @param FormFactoryInterface   $formFactory   Form factory
      *
      * @return FormInterface<TagRule>
      */
-    private function ruleForm(TagRule $rule, string $pageUrl, EntityManagerInterface $entityManager, FormFactoryInterface $formFactory): FormInterface
+    private function ruleForm(TagRule $rule, string $pageUrl, EntityManagerInterface $entityManager, ListModel $segmentModel, FormFactoryInterface $formFactory): FormInterface
     {
         return $formFactory->create(TagRuleType::class, $rule, [
             'action'           => $pageUrl,
             'category_choices' => $this->categoryChoices($entityManager),
+            'segment_choices'  => $this->segmentChoices($segmentModel),
         ]);
     }
 
@@ -313,6 +320,28 @@ final class TagRuleController extends AbstractFormController
             $title = is_array($category) ? $category['title'] ?? null : null;
             if (is_numeric($id) && is_scalar($title)) {
                 $choices[$title.' ('.$id.')'] = (int) $id;
+            }
+        }
+
+        return $choices;
+    }
+
+    /**
+     * Segments the user may pick, as in the segment list of an email: published ones that are global or their own, every
+     * published one with the permission to see other users' segments. Name to id.
+     *
+     * @param ListModel $segmentModel Mautic segment model
+     *
+     * @return array<string, int>
+     */
+    private function segmentChoices(ListModel $segmentModel): array
+    {
+        $choices = [];
+        foreach ($segmentModel->getUserLists() as $segment) {
+            $id   = is_array($segment) ? $segment['id'] ?? null : null;
+            $name = is_array($segment) ? $segment['name'] ?? null : null;
+            if (is_numeric($id) && is_scalar($name)) {
+                $choices[$name.' ('.$id.')'] = (int) $id;
             }
         }
 

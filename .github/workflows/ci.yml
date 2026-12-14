@@ -245,4 +245,4 @@ jobs:
         run: |
           curl -fsSL -o "${RUNNER_TEMP}/infection.phar" "https://github.com/infection/infection/releases/download/${INFECTION_VERSION}/infection.phar"
           echo "${INFECTION_SHA256}  ${RUNNER_TEMP}/infection.phar" | sha256sum --check --strict
-          php "${RUNNER_TEMP}/infection.phar" --configuration="${PLUGIN_DIR}/infection.json5" --threads="${INFECTION_THREADS}" --no-progress --with-uncovered --initial-tests-php-options="-d pcov.enabled=1 -d pcov.directory=${PLUGIN_DIR}"
+          php "${RUNNER_TEMP}/infection.phar" --configuration="${PLUGIN_DIR}/infection.json5" --threads="${INFECTION_THREADS}" --no-progress --with-uncovered --only-covering-test-cases --initial-tests-php-options="-d pcov.enabled=1 -d pcov.directory=${PLUGIN_DIR}"

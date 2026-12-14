@@ -46,6 +46,7 @@ final class TagRuleMatcherTest extends TestCase
             RuleValues::FROM_ADDRESS     => 'press@example.com',
             RuleValues::REPLY_TO_ADDRESS => 'reply@example.com',
             RuleValues::CATEGORY_ID      => 4,
+            RuleValues::SEGMENT_IDS      => null,
         ], $values->toRow());
         self::assertSame(['pr'], $values->ruleLabels);
     }
@@ -72,6 +73,7 @@ final class TagRuleMatcherTest extends TestCase
             RuleValues::FROM_ADDRESS     => 'press@example.com',
             RuleValues::REPLY_TO_ADDRESS => 'brasil@example.com',
             RuleValues::CATEGORY_ID      => 4,
+            RuleValues::SEGMENT_IDS      => null,
         ], $values->toRow());
         self::assertSame(['pr', 'pr (pt)', 'pr (pt_BR)'], $values->ruleLabels);
     }
@@ -111,6 +113,7 @@ final class TagRuleMatcherTest extends TestCase
             RuleValues::FROM_ADDRESS     => 'ana@example.com',
             RuleValues::REPLY_TO_ADDRESS => null,
             RuleValues::CATEGORY_ID      => 6,
+            RuleValues::SEGMENT_IDS      => null,
         ], $values->toRow());
         self::assertSame(['news', 'sender'], $values->ruleLabels);
     }
@@ -211,6 +214,37 @@ final class TagRuleMatcherTest extends TestCase
         ], ['a', 'b', 'c'], 'en', $problems);
 
         self::assertSame(['The tag rules for a and c disagree on the Reply-To address, so it was not set.'], $problems[ConnectorSettings::MARKER_OTHER]);
+    }
+
+    /**
+     * Segments follow the other settings: the rule with the most specific language that gives segments gives all of
+     * them, tags giving the same segments in any order agree, and tags giving different segments set none and report it.
+     *
+     * @return void
+     */
+    public function testSegmentsFollowTheOtherSettings(): void
+    {
+        $anyLanguageRule = $this->rule('news', '', 'Newsletter', null, null, null);
+        $anyLanguageRule->setSegmentIds([1, 2]);
+        $germanRule = $this->rule('news', 'de', null, null, null, null);
+        $germanRule->setSegmentIds([30]);
+        $spanishRule = $this->rule('news', 'es', 'Boletín', null, null, null);
+
+        self::assertSame('30', $this->match([$anyLanguageRule, $germanRule, $spanishRule], ['news'], 'de_AT')->value(RuleValues::SEGMENT_IDS));
+        self::assertSame('1,2', $this->match([$anyLanguageRule, $germanRule, $spanishRule], ['news'], 'es')->value(RuleValues::SEGMENT_IDS));
+
+        $sameSegmentsRule = $this->rule('weekly', '', null, null, null, null);
+        $sameSegmentsRule->setSegmentIds([2, 1]);
+        $problems = $this->problems();
+        self::assertSame('1,2', $this->match([$anyLanguageRule, $sameSegmentsRule], ['news', 'weekly'], 'en', $problems)->value(RuleValues::SEGMENT_IDS));
+        self::assertSame([], $problems[ConnectorSettings::MARKER_OTHER]);
+
+        $otherSegmentsRule = $this->rule('weekly', '', null, null, null, null);
+        $otherSegmentsRule->setSegmentIds([1]);
+        $values = $this->match([$anyLanguageRule, $otherSegmentsRule], ['news', 'weekly'], 'en', $problems);
+        self::assertNull($values->value(RuleValues::SEGMENT_IDS));
+        self::assertSame('Newsletter', $values->value(RuleValues::FROM_NAME));
+        self::assertSame(['The tag rules for news and weekly disagree on the list of segments, so it was not set.'], $problems[ConnectorSettings::MARKER_OTHER]);
     }
 
     /**

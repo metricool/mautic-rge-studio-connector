@@ -35,7 +35,7 @@ final class TagRuleType extends AbstractType
      * Build the form type.
      *
      * @param DesignLanguageReader $languageReader Reader of design languages, which knows the languages an export gives
-     * @param TranslatorInterface  $translator     Translator for the label of a category that is no longer offered
+     * @param TranslatorInterface  $translator     Translator for the label of a category or segment that is no longer offered
      */
     public function __construct(private DesignLanguageReader $languageReader, private TranslatorInterface $translator)
     {
@@ -45,23 +45,15 @@ final class TagRuleType extends AbstractType
      * Add the rule fields and the form buttons.
      *
      * @param FormBuilderInterface<TagRule|null> $builder Form builder
-     * @param array<string, mixed>               $options Form options, with category_choices
+     * @param array<string, mixed>               $options Form options, with category_choices and segment_choices
      *
      * @return void
      */
     public function buildForm(FormBuilderInterface $builder, array $options): void
     {
-        $exportLanguages = $this->languageReader->exportLanguageChoices();
-        $languageChoices = $exportLanguages;
         $rule            = $options['data'] ?? null;
-        if ($rule instanceof TagRule && '' !== $rule->getLanguage() && !in_array($rule->getLanguage(), $languageChoices, true)) {
-            $languageChoices[$rule->getLanguage()] = $rule->getLanguage();
-        }
-        $categoryChoices = is_array($options['category_choices']) ? $options['category_choices'] : [];
-        $ruleCategoryId  = $rule instanceof TagRule ? $rule->getCategoryId() : null;
-        if (null !== $ruleCategoryId && !in_array($ruleCategoryId, $categoryChoices, true)) {
-            $categoryChoices[$this->translator->trans('mautic.rgestudio.tagrules.category.missing', ['%id%' => $ruleCategoryId])] = $ruleCategoryId;
-        }
+        $rule            = $rule instanceof TagRule ? $rule : new TagRule();
+        $exportLanguages = $this->languageReader->exportLanguageChoices();
 
         $builder->add('tag', TextType::class, [
             'label'       => 'mautic.rgestudio.tagrules.tag.field',
@@ -77,7 +69,7 @@ final class TagRuleType extends AbstractType
             'label'       => 'mautic.rgestudio.tagrules.language',
             'label_attr'  => ['class' => 'control-label'],
             'attr'        => ['class' => 'form-control', 'tooltip' => 'mautic.rgestudio.tagrules.language.help'],
-            'choices'     => $languageChoices,
+            'choices'     => $this->languageChoices($exportLanguages, $rule),
             'placeholder' => 'mautic.rgestudio.tagrules.language.any',
             'required'    => false,
             'constraints' => [
@@ -96,16 +88,25 @@ final class TagRuleType extends AbstractType
             'label'       => 'mautic.rgestudio.tagrules.category',
             'label_attr'  => ['class' => 'control-label'],
             'attr'        => ['class' => 'form-control'],
-            'choices'     => $categoryChoices,
+            'choices'     => $this->categoryChoices($options['category_choices'], $rule),
             'placeholder' => 'mautic.rgestudio.tagrules.category.none',
             'required'    => false,
+        ]);
+
+        $builder->add('segmentIds', ChoiceType::class, [
+            'label'      => 'mautic.rgestudio.tagrules.segments',
+            'label_attr' => ['class' => 'control-label'],
+            'attr'       => ['class' => 'form-control', 'tooltip' => 'mautic.rgestudio.tagrules.segments.help'],
+            'choices'    => $this->segmentChoices($options['segment_choices'], $rule),
+            'multiple'   => true,
+            'required'   => false,
         ]);
 
         $builder->add('buttons', FormButtonsType::class, ['apply_text' => false]);
     }
 
     /**
-     * Rule data class, the categories to offer, and the checks on the rule as it will be stored.
+     * Rule data class, the categories and segments to offer, and the checks on the rule as it will be stored.
      *
      * @param OptionsResolver $resolver Options resolver
      *
@@ -116,9 +117,11 @@ final class TagRuleType extends AbstractType
         $resolver->setDefaults([
             'data_class'       => TagRule::class,
             'category_choices' => [],
+            'segment_choices'  => [],
             'constraints'      => [new Callback(callback: [self::class, 'checkRule'])],
         ]);
         $resolver->setAllowedTypes('category_choices', 'array');
+        $resolver->setAllowedTypes('segment_choices', 'array');
     }
 
     /**
@@ -136,11 +139,70 @@ final class TagRuleType extends AbstractType
         }
 
         if (!$rule->hasSetting()) {
-            $context->buildViolation('Give at least one setting: a From name, a From address, a Reply-To address or a category.')->addViolation();
+            $context->buildViolation('Give at least one setting: a From name, a From address, a Reply-To address, a category or segments.')->addViolation();
         }
         if (mb_strlen($rule->getTag()) > self::TAG_LIMIT) {
             $context->buildViolation('A tag can have at most '.self::TAG_LIMIT.' characters.')->atPath('tag')->addViolation();
         }
+    }
+
+    /**
+     * Languages to offer: the ones an export gives, plus the rule's own language when it is another one, so a rule saved
+     * earlier opens with it.
+     *
+     * @param array<string, string> $exportLanguages Languages an export gives, label to code
+     * @param TagRule               $rule            Rule the form edits
+     *
+     * @return array<string, string>
+     */
+    private function languageChoices(array $exportLanguages, TagRule $rule): array
+    {
+        $ruleLanguage = $rule->getLanguage();
+        if ('' !== $ruleLanguage && !in_array($ruleLanguage, $exportLanguages, true)) {
+            $exportLanguages[$ruleLanguage] = $ruleLanguage;
+        }
+
+        return $exportLanguages;
+    }
+
+    /**
+     * Categories to offer, plus the rule's category when it is no longer offered, labelled as not available.
+     *
+     * @param mixed   $offeredCategories Categories offered, label to id
+     * @param TagRule $rule              Rule the form edits
+     *
+     * @return array<mixed>
+     */
+    private function categoryChoices(mixed $offeredCategories, TagRule $rule): array
+    {
+        $choices    = is_array($offeredCategories) ? $offeredCategories : [];
+        $categoryId = $rule->getCategoryId();
+        if (null !== $categoryId && !in_array($categoryId, $choices, true)) {
+            $choices[$this->translator->trans('mautic.rgestudio.tagrules.category.missing', ['%id%' => $categoryId])] = $categoryId;
+        }
+
+        return $choices;
+    }
+
+    /**
+     * Segments to offer, plus each of the rule's segments that is no longer offered, labelled as not available, so a
+     * save keeps it and the export still flags it.
+     *
+     * @param mixed   $offeredSegments Segments offered, label to id
+     * @param TagRule $rule            Rule the form edits
+     *
+     * @return array<mixed>
+     */
+    private function segmentChoices(mixed $offeredSegments, TagRule $rule): array
+    {
+        $choices = is_array($offeredSegments) ? $offeredSegments : [];
+        foreach ($rule->getSegmentIds() as $segmentId) {
+            if (!in_array($segmentId, $choices, true)) {
+                $choices[$this->translator->trans('mautic.rgestudio.tagrules.segments.missing', ['%id%' => $segmentId])] = $segmentId;
+            }
+        }
+
+        return $choices;
     }
 
     /**

@@ -26,6 +26,7 @@
                         <th>{% trans %}mautic.rgestudio.tagrules.from_address{% endtrans %}</th>
                         <th>{% trans %}mautic.rgestudio.tagrules.reply_to_address{% endtrans %}</th>
                         <th>{% trans %}mautic.rgestudio.tagrules.category{% endtrans %}</th>
+                        <th>{% trans %}mautic.rgestudio.tagrules.segments{% endtrans %}</th>
                         <th>{% trans %}mautic.rgestudio.tagrules.changed{% endtrans %}</th>
                         <th></th>
                     </tr>
@@ -42,6 +43,11 @@
                                 {% if rule.categoryId is not null %}
                                     {{ categories[rule.categoryId] ?? 'mautic.rgestudio.tagrules.category.missing'|trans({'%id%': rule.categoryId}) }}
                                 {% endif %}
+                            </td>
+                            <td class="rge-tag-rule-segments">
+                                {% for segmentId in rule.segmentIds %}
+                                    <div>{{ segments[segmentId] ?? 'mautic.rgestudio.tagrules.segments.missing'|trans({'%id%': segmentId}) }}</div>
+                                {% endfor %}
                             </td>
                             <td>
                                 {{ rule.modifiedBy }}

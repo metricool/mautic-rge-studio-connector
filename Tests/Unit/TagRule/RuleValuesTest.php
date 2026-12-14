@@ -39,6 +39,7 @@ final class RuleValuesTest extends TestCase
             RuleValues::FROM_ADDRESS     => '',
             RuleValues::REPLY_TO_ADDRESS => ['not text'],
             RuleValues::CATEGORY_ID      => '9',
+            RuleValues::SEGMENT_IDS      => ['12', 3, 12],
             'other'                      => 'ignored',
         ], ['pr']);
 
@@ -47,6 +48,7 @@ final class RuleValuesTest extends TestCase
             RuleValues::FROM_ADDRESS     => null,
             RuleValues::REPLY_TO_ADDRESS => null,
             RuleValues::CATEGORY_ID      => 9,
+            RuleValues::SEGMENT_IDS      => '3,12',
         ], $values->toRow());
         self::assertSame(['pr'], $values->ruleLabels);
 
@@ -71,6 +73,7 @@ final class RuleValuesTest extends TestCase
         $rule->setFromAddress('prensa@example.com');
         $rule->setReplyToAddress('reply@example.com');
         $rule->setCategoryId(4);
+        $rule->setSegmentIds([7, 3]);
 
         $values = RuleValues::fromRule($rule);
 
@@ -79,8 +82,47 @@ final class RuleValuesTest extends TestCase
             RuleValues::FROM_ADDRESS     => 'prensa@example.com',
             RuleValues::REPLY_TO_ADDRESS => 'reply@example.com',
             RuleValues::CATEGORY_ID      => 4,
+            RuleValues::SEGMENT_IDS      => '3,7',
         ], $values->toRow());
+        self::assertSame([3, 7], $values->segmentIds());
         self::assertSame(['pr (es)'], $values->ruleLabels);
+    }
+
+    /**
+     * Segment ids are read from ids joined by commas or from a list: whole numbers above zero only, once each, in
+     * ascending order. The segments field stores them joined by commas, and no id is no value.
+     *
+     * @return void
+     */
+    public function testSegmentIds(): void
+    {
+        self::assertSame([1, 3, 20], RuleValues::segmentIdList(' 20, 3,x,-2,0,1.5,,3, 1 '));
+        self::assertSame([2, 5, 7], RuleValues::segmentIdList([5, '2', ' 7 ', 2, 0, -1, 'a', null, ['9'], 3.5]));
+        self::assertSame([8], RuleValues::segmentIdList(8));
+        self::assertSame([], RuleValues::segmentIdList(null));
+        self::assertSame([], RuleValues::segmentIdList(''));
+        self::assertSame([], RuleValues::segmentIdList(new \stdClass()));
+
+        self::assertSame('2,10', RuleValues::fromRow([RuleValues::SEGMENT_IDS => '10,2'])->value(RuleValues::SEGMENT_IDS));
+        self::assertNull(RuleValues::fromRow([RuleValues::SEGMENT_IDS => []])->value(RuleValues::SEGMENT_IDS));
+        self::assertNull(RuleValues::fromRow([RuleValues::SEGMENT_IDS => '-1'])->value(RuleValues::SEGMENT_IDS));
+        self::assertSame([], RuleValues::none()->segmentIds());
+        self::assertSame([4, 9], RuleValues::none()->with(RuleValues::SEGMENT_IDS, '9,4')->segmentIds());
+    }
+
+    /**
+     * The stored segments keep the deleted segment mark, zero, which a list of segment ids never holds.
+     *
+     * @return void
+     */
+    public function testStoredSegmentsKeepTheDeletedSegmentMark(): void
+    {
+        $values = RuleValues::fromRow([RuleValues::SEGMENT_IDS => [7, RuleValues::DELETED_SEGMENT_ID]]);
+
+        self::assertSame('0,7', $values->value(RuleValues::SEGMENT_IDS));
+        self::assertSame([RuleValues::DELETED_SEGMENT_ID, 7], $values->segmentIds());
+        self::assertSame('0', RuleValues::fromRow([RuleValues::SEGMENT_IDS => '0'])->value(RuleValues::SEGMENT_IDS));
+        self::assertSame([7], RuleValues::segmentIdList($values->value(RuleValues::SEGMENT_IDS)));
     }
 
     /**
