@@ -1,7 +1,7 @@
 Feature: Tag rules fill the email settings
   In order to export designs that are ready to send, as duplicating an old email used to be
   As a marketer
-  I want rules that give the From name, From address, Reply-To address and category of a design tag
+  I want rules that give the From name, From address, Reply-To address, category and segments of a design tag
 
   Background:
     Given the shared secret is "current-secret"
@@ -85,6 +85,49 @@ Feature: Tag rules fill the email settings
     Then the email has no category
     And the email name starts with "[FIX EMAIL]"
 
+  Scenario: Rules for one tag give each language its own segments
+    Given the segments "Affiliates DE" and "Affiliates ES" exist
+    And a tag rule for "affiliates" in "de" gives the segment "Affiliates DE"
+    And a tag rule for "affiliates" in "es" gives the segment "Affiliates ES"
+    And the design has the tag "affiliates" and the lang "de"
+    When RGE Studio sends the design with the secret "current-secret"
+    Then the email is a segment email
+    And the email segments are "Affiliates DE"
+
+  Scenario: Segments changed by hand in Mautic stay
+    Given the segments "Affiliates DE" and "Typed in Mautic" exist
+    And a tag rule for "affiliates" in any language gives the segment "Affiliates DE"
+    And RGE Studio sent the design with the tag "affiliates" and the secret "current-secret"
+    And someone changed the email segments to "Typed in Mautic" in Mautic
+    When the design subject changes to "New subject"
+    And RGE Studio sends the design with the secret "current-secret"
+    Then the email segments are "Typed in Mautic"
+
+  Scenario: Two tags that give different segments leave them empty and flag the email
+    Given the segments "Affiliates DE" and "Partners DE" exist
+    And a tag rule for "affiliates" in any language gives the segment "Affiliates DE"
+    And a tag rule for "partners" in any language gives the segment "Partners DE"
+    And the design has the tags "affiliates" and "partners"
+    When RGE Studio sends the design with the secret "current-secret"
+    Then the email has no segments
+    And the email name starts with "[FIX EMAIL]"
+    And the email description says the tag rules for affiliates and partners disagree on the list of segments
+
+  Scenario: A segment that cannot be used is flagged
+    Given a tag rule for "affiliates" in any language gives a segment that was deleted
+    And the design has the tag "affiliates"
+    When RGE Studio sends the design with the secret "current-secret"
+    Then the email has no segments
+    And the email name starts with "[FIX EMAIL]"
+
+  Scenario: A campaign email gets no segments
+    Given the segment "Affiliates DE" exists
+    And a tag rule for "affiliates" in any language gives the segment "Affiliates DE"
+    And the design has the tags "affiliates" and "mautic-campaign"
+    When RGE Studio sends the design with the secret "current-secret"
+    Then the email is a campaign email
+    And the email has no segments
+
   Scenario: The type tags still choose the type
     Given a tag rule for "mautic-campaign" in any language gives the From name "Campaigns"
     And the design has the tag "mautic-campaign"
@@ -97,6 +140,16 @@ Feature: Tag rules fill the email settings
     When the user opens RGE Studio tag rules under Channels
     And the user saves a rule for the tag "pr" with the From name "Press team"
     Then the rule "pr" is listed with the From name "Press team"
+
+  Scenario: The form offers the segments an email offers
+    Given the published segment "Affiliates DE" and the unpublished segment "Hidden" exist
+    When the user opens a new tag rule
+    Then the Segments field offers "Affiliates DE" and not "Hidden"
+
+  Scenario: A segment no longer offered stays on the rule
+    Given a tag rule for "affiliates" gives a segment that was deleted
+    When the user saves the rule with another From name
+    Then the rule still gives that segment, shown as not available
 
   Scenario: A second rule for the same tag and language is rejected
     Given a tag rule for "pr" in "es" gives the From name "Prensa"
