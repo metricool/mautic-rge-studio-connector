@@ -7,6 +7,7 @@ namespace MauticPlugin\RgeStudioConnectorBundle\Tests\Functional\TagRule;
 use Mautic\CategoryBundle\Entity\Category;
 use Mautic\CoreBundle\Test\MauticMysqlTestCase;
 use Mautic\EmailBundle\Entity\Email;
+use Mautic\LeadBundle\Entity\LeadList;
 use MauticPlugin\RgeStudioConnectorBundle\Settings\ConnectorSettings;
 use MauticPlugin\RgeStudioConnectorBundle\TagRule\RuleValues;
 use MauticPlugin\RgeStudioConnectorBundle\TagRule\RuleValuesWriter;
@@ -279,6 +280,247 @@ final class RuleValuesWriterTest extends MauticMysqlTestCase
 
         self::assertSame($accentedName, $email->getFromName());
         self::assertSame($this->problems(), $problems);
+    }
+
+    /**
+     * A segment email gets the segments the rules give, and the rules own them.
+     *
+     * @return void
+     */
+    public function testSegmentEmailGetsTheRuleSegments(): void
+    {
+        $german   = $this->segment('German');
+        $austrian = $this->segment('Austrian');
+        $email    = $this->segmentEmail([]);
+        $problems = $this->problems();
+
+        $keptValues = (new RuleValuesWriter($this->em))->write($email, $this->segmentValues([$austrian, $german]), RuleValues::none(), $problems);
+
+        self::assertSame($this->segmentIdsOf([$german, $austrian]), $this->emailSegmentIds($email));
+        self::assertSame($this->segmentIdsOf([$german, $austrian]), $keptValues->segmentIds());
+        self::assertSame($this->problems(), $problems);
+    }
+
+    /**
+     * A campaign email gets no segments, since Mautic removes them when it saves one, and the rules keep none for it.
+     *
+     * @return void
+     */
+    public function testCampaignEmailGetsNoSegments(): void
+    {
+        $email = new Email();
+        $email->setEmailType('template');
+        $problems = $this->problems();
+
+        $keptValues = (new RuleValuesWriter($this->em))->write($email, $this->segmentValues([$this->segment('German')]), RuleValues::none(), $problems);
+
+        self::assertSame([], $this->emailSegmentIds($email));
+        self::assertNull($keptValues->value(RuleValues::SEGMENT_IDS));
+        self::assertSame($this->problems(), $problems);
+    }
+
+    /**
+     * Segments changed by hand stay, emptied included, on every later export with or without a matching rule, and the
+     * rules' earlier segments are kept for them. Segments the rules gave before and no longer give are removed.
+     *
+     * @return void
+     */
+    public function testHandSegmentsStay(): void
+    {
+        $old    = $this->segment('Old');
+        $new    = $this->segment('New');
+        $hand   = $this->segment('Hand');
+        $writer   = new RuleValuesWriter($this->em);
+        $email    = $this->segmentEmail([$hand]);
+        $problems = $this->problems();
+
+        $keptValues = $writer->write($email, $this->segmentValues([$new]), $this->segmentValues([$old]), $problems);
+
+        self::assertSame($this->segmentIdsOf([$hand]), $this->emailSegmentIds($email));
+        self::assertSame($this->segmentIdsOf([$old]), $keptValues->segmentIds());
+
+        $email->setLists([]);
+        $keptValues = $writer->write($email, $this->segmentValues([$new]), $keptValues, $problems);
+        self::assertSame([], $this->emailSegmentIds($email));
+        self::assertSame($this->segmentIdsOf([$old]), $keptValues->segmentIds());
+
+        $keptValues = $writer->write($email, RuleValues::none(), $keptValues, $problems);
+        self::assertSame([], $this->emailSegmentIds($email));
+        self::assertSame($this->segmentIdsOf([$old]), $keptValues->segmentIds());
+
+        $email      = $this->segmentEmail([$old]);
+        $keptValues = $writer->write($email, RuleValues::none(), $this->segmentValues([$old]), $problems);
+        self::assertSame([], $this->emailSegmentIds($email));
+        self::assertNull($keptValues->value(RuleValues::SEGMENT_IDS));
+        self::assertSame($this->problems(), $problems);
+    }
+
+    /**
+     * Segments set by hand that equal the ones the rules give now become the rules' again.
+     *
+     * @return void
+     */
+    public function testHandSegmentsEqualToTheRuleAreOwned(): void
+    {
+        $german   = $this->segment('German');
+        $email    = $this->segmentEmail([$german]);
+        $problems = $this->problems();
+
+        $keptValues = (new RuleValuesWriter($this->em))->write($email, $this->segmentValues([$german]), RuleValues::none(), $problems);
+
+        self::assertSame($this->segmentIdsOf([$german]), $this->emailSegmentIds($email));
+        self::assertSame($this->segmentIdsOf([$german]), $keptValues->segmentIds());
+    }
+
+    /**
+     * A segment the rules give that no longer exists or is unpublished is not added and is reported, and the others are
+     * still added.
+     *
+     * @return void
+     */
+    public function testUnusableSegmentsAreReported(): void
+    {
+        $german      = $this->segment('German');
+        $unpublished = $this->segment('Hidden', false);
+        $email       = $this->segmentEmail([]);
+        $problems    = $this->problems();
+
+        $keptValues = (new RuleValuesWriter($this->em))->write($email, RuleValues::fromRow([RuleValues::SEGMENT_IDS => [$german->getId(), $unpublished->getId(), 999999]]), RuleValues::none(), $problems);
+
+        self::assertSame($this->segmentIdsOf([$german]), $this->emailSegmentIds($email));
+        self::assertSame($this->segmentIdsOf([$german]), $keptValues->segmentIds());
+        self::assertSame([
+            'The tag rule segment '.$unpublished->getId().' no longer exists or is unpublished, so it was not added.',
+            'The tag rule segment 999999 no longer exists or is unpublished, so it was not added.',
+        ], $problems[ConnectorSettings::MARKER_OTHER]);
+    }
+
+    /**
+     * A segment the rules wrote that was deleted since, which removes it from its emails, is no hand change: the email
+     * gets the segments the rules give now.
+     *
+     * @return void
+     */
+    public function testDeletedSegmentIsNoHandChange(): void
+    {
+        $kept      = $this->segment('Kept');
+        $deleted   = $this->segment('Deleted');
+        $deletedId = (int) $deleted->getId();
+        $new       = $this->segment('New');
+        $this->em->remove($deleted);
+        $this->em->flush();
+        $email    = $this->segmentEmail([$kept]);
+        $problems = $this->problems();
+
+        $keptValues = (new RuleValuesWriter($this->em))->write(
+            $email,
+            $this->segmentValues([$kept, $new]),
+            RuleValues::fromRow([RuleValues::SEGMENT_IDS => [$kept->getId(), $deletedId]]),
+            $problems
+        );
+
+        self::assertSame($this->segmentIdsOf([$kept, $new]), $this->emailSegmentIds($email));
+        self::assertSame($this->segmentIdsOf([$kept, $new]), $keptValues->segmentIds());
+        self::assertSame($this->problems(), $problems);
+    }
+
+    /**
+     * On Mautic 7 a deleted segment stays in the database with a deletion date: it counts as gone on the email, in the
+     * rules' earlier segments and in the rules, where it is reported.
+     *
+     * @return void
+     */
+    public function testSegmentDeletedWithADateCountsAsGone(): void
+    {
+        if (!(new \ReflectionClass(LeadList::class))->hasMethod('setDeleted')) {
+            self::markTestSkipped('Mautic 5 deletes segments from the database.');
+        }
+
+        $kept    = $this->segment('Kept');
+        $deleted = $this->segment('Deleted');
+        $deleted->setDeleted(new \DateTime());
+        $this->em->flush();
+        $email    = $this->segmentEmail([$kept, $deleted]);
+        $problems = $this->problems();
+
+        $keptValues = (new RuleValuesWriter($this->em))->write($email, $this->segmentValues([$kept, $deleted]), $this->segmentValues([$kept, $deleted]), $problems);
+
+        self::assertSame($this->segmentIdsOf([$kept]), $this->emailSegmentIds($email));
+        self::assertSame($this->segmentIdsOf([$kept]), $keptValues->segmentIds());
+        self::assertSame(['The tag rule segment '.$deleted->getId().' no longer exists or is unpublished, so it was not added.'], $problems[ConnectorSettings::MARKER_OTHER]);
+    }
+
+    /**
+     * Saved segment.
+     *
+     * @param string $name        Name
+     * @param bool   $isPublished Whether it is published
+     *
+     * @return LeadList
+     */
+    private function segment(string $name, bool $isPublished = true): LeadList
+    {
+        $segment = new LeadList();
+        $segment->setName($name);
+        $segment->setAlias('rge-'.strtolower($name));
+        $segment->setPublicName($name);
+        $segment->setIsPublished($isPublished);
+        $this->em->persist($segment);
+        $this->em->flush();
+
+        return $segment;
+    }
+
+    /**
+     * Segment email with the given segments, not saved.
+     *
+     * @param list<LeadList> $segments Segments
+     *
+     * @return Email
+     */
+    private function segmentEmail(array $segments): Email
+    {
+        $email = new Email();
+        $email->setEmailType('list');
+        $email->setLists($segments);
+
+        return $email;
+    }
+
+    /**
+     * Rule values that give only the segments.
+     *
+     * @param list<LeadList> $segments Segments
+     *
+     * @return RuleValues
+     */
+    private function segmentValues(array $segments): RuleValues
+    {
+        return RuleValues::fromRow([RuleValues::SEGMENT_IDS => $this->segmentIdsOf($segments)]);
+    }
+
+    /**
+     * Ids of the segments, in ascending order.
+     *
+     * @param list<LeadList> $segments Segments
+     *
+     * @return list<int>
+     */
+    private function segmentIdsOf(array $segments): array
+    {
+        return RuleValues::segmentIdList(array_map(static fn (LeadList $segment): ?int => $segment->getId(), $segments));
+    }
+
+    /**
+     * Ids of the email's segments, in ascending order.
+     *
+     * @param Email $email Email
+     *
+     * @return list<int>
+     */
+    private function emailSegmentIds(Email $email): array
+    {
+        return $this->segmentIdsOf(array_values($email->getLists()->toArray()));
     }
 
     /**

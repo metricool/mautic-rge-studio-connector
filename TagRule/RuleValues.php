@@ -12,8 +12,9 @@ final class RuleValues
     public const FROM_ADDRESS     = 'from_address';
     public const REPLY_TO_ADDRESS = 'reply_to_address';
     public const CATEGORY_ID      = 'category_id';
+    public const SEGMENT_IDS      = 'segment_ids';
 
-    public const FIELDS = [self::FROM_NAME, self::FROM_ADDRESS, self::REPLY_TO_ADDRESS, self::CATEGORY_ID];
+    public const FIELDS = [self::FROM_NAME, self::FROM_ADDRESS, self::REPLY_TO_ADDRESS, self::CATEGORY_ID, self::SEGMENT_IDS];
 
     /**
      * Category id kept as the rules' last write when the category they wrote was deleted while the email's category was
@@ -55,7 +56,31 @@ final class RuleValues
             self::FROM_ADDRESS     => $rule->getFromAddress(),
             self::REPLY_TO_ADDRESS => $rule->getReplyToAddress(),
             self::CATEGORY_ID      => $rule->getCategoryId(),
+            self::SEGMENT_IDS      => $rule->getSegmentIds(),
         ], [$rule->label()]);
+    }
+
+    /**
+     * Segment ids a value of the segments field holds: the whole numbers above zero, once each, in ascending order.
+     *
+     * @param mixed $value Ids joined by commas, or a list of ids
+     *
+     * @return list<int>
+     */
+    public static function segmentIdList(mixed $value): array
+    {
+        $parts = is_array($value) ? $value : explode(',', is_scalar($value) ? (string) $value : '');
+        $ids   = [];
+        foreach ($parts as $part) {
+            $text = is_scalar($part) ? trim((string) $part) : '';
+            $id   = (int) $text;
+            if (1 === preg_match('/^\d+$/', $text) && $id > 0) {
+                $ids[$id] = $id;
+            }
+        }
+        ksort($ids);
+
+        return array_values($ids);
     }
 
     /**
@@ -86,6 +111,16 @@ final class RuleValues
     public function value(string $field): string|int|null
     {
         return $this->values[$field] ?? null;
+    }
+
+    /**
+     * Segment ids of the segments field, in ascending order, none when it has no value.
+     *
+     * @return list<int>
+     */
+    public function segmentIds(): array
+    {
+        return self::segmentIdList($this->value(self::SEGMENT_IDS));
     }
 
     /**
@@ -120,8 +155,8 @@ final class RuleValues
     }
 
     /**
-     * Value as stored: a whole number for the category, DELETED_CATEGORY_ID included, trimmed text for the others, null
-     * when empty.
+     * Value as stored: a whole number for the category, DELETED_CATEGORY_ID included, the segment ids in ascending order
+     * joined by commas, trimmed text for the others, null when empty.
      *
      * @param string $field Field the value is for
      * @param mixed  $value Value to clean
@@ -132,6 +167,12 @@ final class RuleValues
     {
         if (self::CATEGORY_ID === $field) {
             return is_numeric($value) && $value >= self::DELETED_CATEGORY_ID ? (int) $value : null;
+        }
+
+        if (self::SEGMENT_IDS === $field) {
+            $segmentIds = self::segmentIdList($value);
+
+            return [] === $segmentIds ? null : implode(',', $segmentIds);
         }
 
         $text = is_scalar($value) ? trim((string) $value) : '';

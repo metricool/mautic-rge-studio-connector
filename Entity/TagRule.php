@@ -7,6 +7,7 @@ namespace MauticPlugin\RgeStudioConnectorBundle\Entity;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 use Mautic\CoreBundle\Doctrine\Mapping\ClassMetadataBuilder;
+use MauticPlugin\RgeStudioConnectorBundle\TagRule\RuleValues;
 
 class TagRule
 {
@@ -25,6 +26,11 @@ class TagRule
     private ?string $replyToAddress = null;
 
     private ?int $categoryId = null;
+
+    /**
+     * @var list<int>
+     */
+    private array $segmentIds = [];
 
     private ?\DateTimeImmutable $dateModified = null;
 
@@ -224,6 +230,29 @@ class TagRule
     }
 
     /**
+     * Ids of the Mautic segments the rule gives, in ascending order. They are kept in their own table.
+     *
+     * @return list<int>
+     */
+    public function getSegmentIds(): array
+    {
+        return $this->segmentIds;
+    }
+
+    /**
+     * Set the segment ids, none for no segment. Ids that are not whole numbers above zero are dropped, and each id is
+     * kept once.
+     *
+     * @param array<mixed> $segmentIds Mautic segment ids
+     *
+     * @return void
+     */
+    public function setSegmentIds(array $segmentIds): void
+    {
+        $this->segmentIds = RuleValues::segmentIdList($segmentIds);
+    }
+
+    /**
      * When the rule was last saved, in UTC.
      *
      * @return \DateTimeImmutable|null
@@ -250,7 +279,7 @@ class TagRule
      */
     public function hasSetting(): bool
     {
-        return null !== $this->fromName || null !== $this->fromAddress || null !== $this->replyToAddress || null !== $this->categoryId;
+        return null !== $this->fromName || null !== $this->fromAddress || null !== $this->replyToAddress || null !== $this->categoryId || [] !== $this->segmentIds;
     }
 
     /**

@@ -61,9 +61,27 @@ final class TagRuleTest extends TestCase
         self::assertNull($rule->getFromAddress());
         self::assertNull($rule->getReplyToAddress());
         self::assertNull($rule->getCategoryId());
+        self::assertSame([], $rule->getSegmentIds());
         self::assertNull($rule->getDateModified());
         self::assertNull($rule->getModifiedBy());
         self::assertFalse($rule->hasSetting());
+    }
+
+    /**
+     * Segment ids are kept once each, in ascending order, without ids that are not whole numbers above zero.
+     *
+     * @return void
+     */
+    public function testSegmentIdsAreCleaned(): void
+    {
+        $rule = new TagRule();
+        $rule->setSegmentIds(['14', 3, 14, 0, 'x']);
+
+        self::assertSame([3, 14], $rule->getSegmentIds());
+
+        $rule->setSegmentIds([]);
+        self::assertSame([], $rule->getSegmentIds());
+        self::assertSame([], TagRule::fromRow([])->getSegmentIds());
     }
 
     /**
@@ -129,6 +147,13 @@ final class TagRuleTest extends TestCase
         $rule = new TagRule();
         $rule->setCategoryId(3);
         self::assertTrue($rule->hasSetting());
+
+        $rule = new TagRule();
+        $rule->setSegmentIds([5]);
+        self::assertTrue($rule->hasSetting());
+
+        $rule->setSegmentIds([0]);
+        self::assertFalse($rule->hasSetting());
     }
 
     /**

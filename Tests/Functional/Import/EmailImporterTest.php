@@ -23,8 +23,10 @@ use Mautic\UserBundle\Entity\User;
 use Mautic\UserBundle\Model\UserModel;
 use Mautic\UserBundle\Security\DummyToken;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\DesignLink;
+use MauticPlugin\RgeStudioConnectorBundle\Entity\EmailRuleSegment;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\EmailRuleValues;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\TagRule;
+use MauticPlugin\RgeStudioConnectorBundle\Entity\TagRuleSegment;
 use MauticPlugin\RgeStudioConnectorBundle\Import\ActAsUser;
 use MauticPlugin\RgeStudioConnectorBundle\Import\Claim;
 use MauticPlugin\RgeStudioConnectorBundle\Import\ConnectorConfigurationException;
@@ -1009,7 +1011,63 @@ final class EmailImporterTest extends MauticMysqlTestCase
             RuleValues::FROM_ADDRESS     => null,
             RuleValues::REPLY_TO_ADDRESS => 'reply@example.com',
             RuleValues::CATEGORY_ID      => null,
+            RuleValues::SEGMENT_IDS      => null,
         ], $store->emailRuleValues((int) $emailAfterFix->getId())->toRow());
+    }
+
+    /**
+     * Rules for one tag in several languages give each language's segment email its own segment, a re-export keeps
+     * segments changed by hand, and a campaign email gets none.
+     *
+     * @return void
+     */
+    public function testTagRulesSetTheSegmentsOfEachLanguage(): void
+    {
+        $german  = $this->segment('Affiliates DE');
+        $spanish = $this->segment('Affiliates ES');
+        $hand    = $this->segment('Typed in Mautic');
+        $store   = new TagRuleStore($this->em);
+        $store->insertRule($this->rule('affiliates', 'de', null, null, null, null, [(int) $german->getId()]), 'Admin User', new \DateTimeImmutable());
+        $store->insertRule($this->rule('affiliates', 'es', null, null, null, null, [(int) $spanish->getId()]), 'Admin User', new \DateTimeImmutable());
+
+        $germanResult = $this->importer()->import($this->export([
+            'html' => '<html lang="de"><body>'.self::WORKING.'</body></html>',
+            'tags' => ['affiliates'],
+        ]), microtime(true));
+        $spanishResult = $this->importer()->import($this->export([
+            'html'     => '<html lang="es"><body>'.self::WORKING.'</body></html>',
+            'tags'     => ['affiliates'],
+            'edit_url' => 'https://reallygoodemails.com/app/1/2/3/7654321/edit/message',
+        ]), microtime(true));
+
+        self::assertSame(0, $germanResult->problems);
+        self::assertSame([$german->getId()], $this->segmentIdsOf($this->email($germanResult)));
+        self::assertSame([$spanish->getId()], $this->segmentIdsOf($this->email($spanishResult)));
+        self::assertSame([(int) $german->getId()], $store->emailRuleValues((int) $germanResult->emailId)->segmentIds());
+
+        $germanEmail = $this->email($germanResult);
+        $handList    = $this->em->find(LeadList::class, $hand->getId());
+        self::assertInstanceOf(LeadList::class, $handList);
+        $germanEmail->setLists([$handList]);
+        $this->em->persist($germanEmail);
+        $this->em->flush();
+
+        $second = $this->importer()->import($this->export([
+            'html'    => '<html lang="de"><body>'.self::WORKING.'</body></html>',
+            'tags'    => ['affiliates'],
+            'subject' => 'Second',
+        ]), microtime(true));
+        self::assertSame(ImportResult::UPDATED, $second->state);
+        self::assertSame([$hand->getId()], $this->segmentIdsOf($this->email($second)));
+
+        $campaign = $this->importer()->import($this->export([
+            'html'     => '<html lang="de"><body>'.self::WORKING.'</body></html>',
+            'tags'     => ['affiliates', 'mautic-campaign'],
+            'edit_url' => 'https://reallygoodemails.com/app/1/2/3/5555555/edit/message',
+        ]), microtime(true));
+        self::assertSame('template', $this->email($campaign)->getEmailType());
+        self::assertSame([], $this->segmentIdsOf($this->email($campaign)));
+        self::assertSame(0, $campaign->problems);
     }
 
     /**
@@ -1104,6 +1162,8 @@ final class EmailImporterTest extends MauticMysqlTestCase
         $entityManager->method('getClassMetadata')->willReturnMap([
             [TagRule::class, $missingMetadata],
             [EmailRuleValues::class, $this->em->getClassMetadata(EmailRuleValues::class)],
+            [TagRuleSegment::class, $this->em->getClassMetadata(TagRuleSegment::class)],
+            [EmailRuleSegment::class, $this->em->getClassMetadata(EmailRuleSegment::class)],
         ]);
         $settings = SettingsStub::create(['rge_studio_connector_user_id' => 1]);
         $store    = new TagRuleStore($entityManager);
@@ -1190,10 +1250,11 @@ final class EmailImporterTest extends MauticMysqlTestCase
      * @param string|null $fromAddress    From address
      * @param string|null $replyToAddress Reply-To address
      * @param int|null    $categoryId     Category id
+     * @param list<int>   $segmentIds     Segment ids
      *
      * @return TagRule
      */
-    private function rule(string $tag, string $language, ?string $fromName, ?string $fromAddress, ?string $replyToAddress, ?int $categoryId): TagRule
+    private function rule(string $tag, string $language, ?string $fromName, ?string $fromAddress, ?string $replyToAddress, ?int $categoryId, array $segmentIds = []): TagRule
     {
         $rule = new TagRule();
         $rule->setTag($tag);
@@ -1202,8 +1263,46 @@ final class EmailImporterTest extends MauticMysqlTestCase
         $rule->setFromAddress($fromAddress);
         $rule->setReplyToAddress($replyToAddress);
         $rule->setCategoryId($categoryId);
+        $rule->setSegmentIds($segmentIds);
 
         return $rule;
+    }
+
+    /**
+     * Saved segment.
+     *
+     * @param string $name Name
+     *
+     * @return LeadList
+     */
+    private function segment(string $name): LeadList
+    {
+        $segment = new LeadList();
+        $segment->setName($name);
+        $segment->setAlias('rge-'.strtolower(str_replace(' ', '-', $name)));
+        $segment->setPublicName($name);
+        $this->em->persist($segment);
+        $this->em->flush();
+
+        return $segment;
+    }
+
+    /**
+     * Ids of an email's segments, in ascending order.
+     *
+     * @param Email $email Email
+     *
+     * @return list<int|null>
+     */
+    private function segmentIdsOf(Email $email): array
+    {
+        $segmentIds = [];
+        foreach ($email->getLists() as $segment) {
+            $segmentIds[] = $segment->getId();
+        }
+        sort($segmentIds);
+
+        return $segmentIds;
     }
 
     /**

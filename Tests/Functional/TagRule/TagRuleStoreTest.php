@@ -8,8 +8,10 @@ use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Mapping\ClassMetadata;
 use Mautic\CoreBundle\Test\MauticMysqlTestCase;
+use MauticPlugin\RgeStudioConnectorBundle\Entity\EmailRuleSegment;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\EmailRuleValues;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\TagRule;
+use MauticPlugin\RgeStudioConnectorBundle\Entity\TagRuleSegment;
 use MauticPlugin\RgeStudioConnectorBundle\Import\ConnectorConfigurationException;
 use MauticPlugin\RgeStudioConnectorBundle\TagRule\RuleValues;
 use MauticPlugin\RgeStudioConnectorBundle\TagRule\TagRuleStore;
@@ -170,13 +172,15 @@ final class TagRuleStoreTest extends MauticMysqlTestCase
         $store = $this->store();
         self::assertSame(RuleValues::none()->toRow(), $store->emailRuleValues(77)->toRow());
 
-        $store->saveEmailRuleValues(77, RuleValues::fromRow([RuleValues::FROM_NAME => 'Press', RuleValues::CATEGORY_ID => 4]), new \DateTimeImmutable('2026-12-09 19:30:00', new \DateTimeZone('Europe/Madrid')));
+        $store->saveEmailRuleValues(77, RuleValues::fromRow([RuleValues::FROM_NAME => 'Press', RuleValues::CATEGORY_ID => 4, RuleValues::SEGMENT_IDS => '9,3']), new \DateTimeImmutable('2026-12-09 19:30:00', new \DateTimeZone('Europe/Madrid')));
         self::assertSame([
             RuleValues::FROM_NAME        => 'Press',
             RuleValues::FROM_ADDRESS     => null,
             RuleValues::REPLY_TO_ADDRESS => null,
             RuleValues::CATEGORY_ID      => 4,
+            RuleValues::SEGMENT_IDS      => '3,9',
         ], $store->emailRuleValues(77)->toRow());
+        $store->saveEmailRuleValues(78, RuleValues::fromRow([RuleValues::SEGMENT_IDS => '5']), new \DateTimeImmutable());
 
         $store->saveEmailRuleValues(77, RuleValues::fromRow([RuleValues::REPLY_TO_ADDRESS => 'reply@example.com']), new \DateTimeImmutable('2026-12-10 08:00:00', new \DateTimeZone('UTC')));
         self::assertSame([
@@ -184,11 +188,65 @@ final class TagRuleStoreTest extends MauticMysqlTestCase
             RuleValues::FROM_ADDRESS     => null,
             RuleValues::REPLY_TO_ADDRESS => 'reply@example.com',
             RuleValues::CATEGORY_ID      => null,
+            RuleValues::SEGMENT_IDS      => null,
         ], $store->emailRuleValues(77)->toRow());
+        self::assertSame([5], $store->emailRuleValues(78)->segmentIds());
 
         $table = $this->em->getClassMetadata(EmailRuleValues::class)->getTableName();
         self::assertSame('2026-12-10 08:00:00', $this->em->getConnection()->fetchOne('SELECT date_modified FROM '.$table.' WHERE email_id = 77'));
-        self::assertEquals([77], $this->em->getConnection()->fetchFirstColumn('SELECT email_id FROM '.$table));
+        self::assertEquals([77, 78], $this->em->getConnection()->fetchFirstColumn('SELECT email_id FROM '.$table.' ORDER BY email_id'));
+    }
+
+    /**
+     * Segments written into an email without other values are kept too.
+     *
+     * @return void
+     */
+    public function testEmailSegmentsWithoutOtherValues(): void
+    {
+        $store = $this->store();
+        $store->saveEmailRuleValues(91, RuleValues::fromRow([RuleValues::SEGMENT_IDS => [4, 2]]), new \DateTimeImmutable());
+
+        self::assertSame([RuleValues::SEGMENT_IDS => '2,4'], array_filter($store->emailRuleValues(91)->toRow(), static fn (mixed $value): bool => null !== $value));
+    }
+
+    /**
+     * A rule's segments are saved with it, replaced on update, read back with every way of reading rules, and deleted
+     * with it, while the segments of other rules stay.
+     *
+     * @return void
+     */
+    public function testRuleSegments(): void
+    {
+        $store = $this->store();
+        $rule  = $this->rule('news', 'de', null, null, null, null);
+        $rule->setSegmentIds([12, 4]);
+        $id    = $store->insertRule($rule, 'Admin User', new \DateTimeImmutable());
+        $other = $this->rule('news', '', 'Newsletter', null, null, null);
+        $other->setSegmentIds([4]);
+        $otherId = $store->insertRule($other, 'Admin User', new \DateTimeImmutable());
+
+        $storedRule = $this->storedRule($store, $id);
+        self::assertSame([4, 12], $storedRule->getSegmentIds());
+        self::assertSame([[4], [4, 12]], array_map(static fn (TagRule $rule): array => $rule->getSegmentIds(), $store->allRules()));
+        self::assertSame([[4], [4, 12]], array_map(static fn (TagRule $rule): array => $rule->getSegmentIds(), $store->rulesForTags(['news'])));
+
+        $storedRule->setSegmentIds([7]);
+        self::assertTrue($store->updateRule($storedRule, 'Admin User', new \DateTimeImmutable()));
+        self::assertSame([7], $this->storedRule($store, $id)->getSegmentIds());
+
+        $storedRule->setSegmentIds([]);
+        self::assertTrue($store->updateRule($storedRule, 'Admin User', new \DateTimeImmutable()));
+        self::assertSame([], $this->storedRule($store, $id)->getSegmentIds());
+
+        $storedRule->setSegmentIds([8]);
+        $store->updateRule($storedRule, 'Admin User', new \DateTimeImmutable());
+        self::assertTrue($store->deleteRule($id));
+        self::assertEquals([['rule_id' => $otherId, 'segment_id' => 4]], $this->ruleSegmentRows());
+
+        $storedRule->setSegmentIds([9]);
+        self::assertFalse($store->updateRule($storedRule, 'Admin User', new \DateTimeImmutable()));
+        self::assertEquals([['rule_id' => $otherId, 'segment_id' => 4]], $this->ruleSegmentRows());
     }
 
     /**
@@ -218,10 +276,10 @@ final class TagRuleStoreTest extends MauticMysqlTestCase
         $missingMetadata->setPrimaryTable(['name' => 'rge_studio_missing_table']);
         $entityManager = $this->createMock(EntityManagerInterface::class);
         $entityManager->method('getConnection')->willReturn($this->em->getConnection());
-        $entityManager->method('getClassMetadata')->willReturnMap([
-            [TagRule::class, TagRule::class === $entity ? $missingMetadata : $this->em->getClassMetadata(TagRule::class)],
-            [EmailRuleValues::class, EmailRuleValues::class === $entity ? $missingMetadata : $this->em->getClassMetadata(EmailRuleValues::class)],
-        ]);
+        $entityManager->method('getClassMetadata')->willReturnMap(array_map(
+            fn (array $entityRow): array => [$entityRow[0], $entityRow[0] === $entity ? $missingMetadata : $this->em->getClassMetadata($entityRow[0])],
+            iterator_to_array(self::entities(), false)
+        ));
 
         $this->expectException(ConnectorConfigurationException::class);
         $this->expectExceptionMessage('The plugin table rge_studio_missing_table is missing. Mautic creates it when the plugins are reloaded after the plugin is installed or updated.');
@@ -229,7 +287,7 @@ final class TagRuleStoreTest extends MauticMysqlTestCase
     }
 
     /**
-     * Entities of the two tag rule tables.
+     * Entities of the four tag rule tables.
      *
      * @return iterable<string, array{class-string}>
      */
@@ -237,6 +295,36 @@ final class TagRuleStoreTest extends MauticMysqlTestCase
     {
         yield 'rules' => [TagRule::class];
         yield 'written values' => [EmailRuleValues::class];
+        yield 'rule segments' => [TagRuleSegment::class];
+        yield 'written segments' => [EmailRuleSegment::class];
+    }
+
+    /**
+     * Rule read back from the store, which must exist.
+     *
+     * @param TagRuleStore $store Store
+     * @param int          $id    Rule id
+     *
+     * @return TagRule
+     */
+    private function storedRule(TagRuleStore $store, int $id): TagRule
+    {
+        $rule = $store->ruleById($id);
+        self::assertNotNull($rule);
+
+        return $rule;
+    }
+
+    /**
+     * Rows of the rule segments table, by rule and segment.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function ruleSegmentRows(): array
+    {
+        return $this->em->getConnection()->fetchAllAssociative(
+            'SELECT rule_id, segment_id FROM '.$this->em->getClassMetadata(TagRuleSegment::class)->getTableName().' ORDER BY rule_id, segment_id'
+        );
     }
 
     /**

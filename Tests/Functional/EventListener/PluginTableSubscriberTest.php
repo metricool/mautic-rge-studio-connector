@@ -9,8 +9,10 @@ use Doctrine\ORM\Tools\SchemaTool;
 use Doctrine\ORM\Tools\ToolEvents;
 use Mautic\CoreBundle\Test\MauticMysqlTestCase;
 use Mautic\PluginBundle\Entity\Plugin;
+use MauticPlugin\RgeStudioConnectorBundle\Entity\EmailRuleSegment;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\EmailRuleValues;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\TagRule;
+use MauticPlugin\RgeStudioConnectorBundle\Entity\TagRuleSegment;
 use MauticPlugin\RgeStudioConnectorBundle\EventListener\PluginTableSubscriber;
 use MauticPlugin\RgeStudioConnectorBundle\Tests\Unit\EventListener\PluginTableSubscriberTest as EventFactory;
 
@@ -37,19 +39,31 @@ final class PluginTableSubscriberTest extends MauticMysqlTestCase
      */
     public function testUpdateCreatesTheMissingTables(): void
     {
-        $this->dropTable(TagRule::class);
-        $this->dropTable(EmailRuleValues::class);
         $schemaManager = $this->em->getConnection()->createSchemaManager();
-        self::assertFalse($schemaManager->tablesExist([$this->table(TagRule::class)]));
+        $addedTables   = [];
+        $metadata      = [];
+        foreach ([TagRule::class, EmailRuleValues::class, TagRuleSegment::class, EmailRuleSegment::class] as $entity) {
+            $this->dropTable($entity);
+            self::assertFalse($schemaManager->tablesExist([$this->table($entity)]), $entity);
+            $addedTables[] = $this->table($entity);
+            $metadata[]    = $this->em->getClassMetadata($entity);
+        }
 
         $plugin = new Plugin();
         $plugin->setBundle(PluginTableSubscriber::BUNDLE);
         (new PluginTableSubscriber($this->em))->createMissingTables(EventFactory::updateEvent($plugin));
 
-        self::assertTrue($schemaManager->tablesExist([$this->table(TagRule::class), $this->table(EmailRuleValues::class)]));
-        $metadata = [$this->em->getClassMetadata(TagRule::class), $this->em->getClassMetadata(EmailRuleValues::class)];
-        $update   = (new SchemaTool($this->em))->getUpdateSchemaSql($metadata);
-        self::assertSame([], array_values(array_filter($update, fn (string $sql): bool => str_contains($sql, $this->table(TagRule::class)) || str_contains($sql, $this->table(EmailRuleValues::class)))));
+        self::assertTrue($schemaManager->tablesExist($addedTables));
+        $update = (new SchemaTool($this->em))->getUpdateSchemaSql($metadata);
+        self::assertSame([], array_values(array_filter($update, static function (string $sql) use ($addedTables): bool {
+            foreach ($addedTables as $table) {
+                if (1 === preg_match('/\b'.preg_quote($table, '/').'\b/', $sql)) {
+                    return true;
+                }
+            }
+
+            return false;
+        })));
     }
 
     /**

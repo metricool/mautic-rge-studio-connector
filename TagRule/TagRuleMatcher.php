@@ -14,6 +14,7 @@ class TagRuleMatcher
         RuleValues::FROM_ADDRESS     => 'From address',
         RuleValues::REPLY_TO_ADDRESS => 'Reply-To address',
         RuleValues::CATEGORY_ID      => 'category',
+        RuleValues::SEGMENT_IDS      => 'list of segments',
     ];
 
     /**
