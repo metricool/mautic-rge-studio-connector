@@ -153,13 +153,16 @@ class ImageImporter
     /**
      * Addresses in src, background and poster attributes, quoted or not.
      *
+     * The name may have a prefix, as in data-src, and must follow a space or a quote, so a link parameter named
+     * src is not taken for an attribute.
+     *
      * @param string $html Email HTML
      *
      * @return list<array{string, int}>|null Null when the pattern could not run
      */
     private function attributeAddresses(string $html): ?array
     {
-        return $this->captures('/\b(?:src|background|poster)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+))/i', $html, [1, 2, 3]);
+        return $this->captures('/(?<![^\s"\'])[\w:.-]{0,50}\b(?:src|background|poster)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+))/i', $html, [1, 2, 3]);
     }
 
     /**
@@ -221,13 +224,16 @@ class ImageImporter
     }
 
     /**
-     * Every address on the designer's image storage, wherever it appears but inside a longer address.
+     * Every address on the designer's image storage that is not part of a longer address.
+     *
+     * A link, src, background or poster value that does not start with one is skipped whole, so a redirect link
+     * that holds one keeps working. Anywhere else the address must follow an encoded quote, a CSS url( or a space,
+     * quote or tag, with at most a word and an equals sign in between.
      *
      * An address may hold balanced parentheses, as in hero(1).png, and ends before an unbalanced one, as in
      * an unquoted CSS url(). An address that follows an encoded quote such as &quot; ends before the same
      * encoded quote, which closes a CSS url() inside an attribute. Any other encoded quote is part of it.
-     * The host must be the designer host or one of its subdomains, with a port or not. An address on another
-     * host is skipped whole, up to an encoded quote, so a redirect link that holds a designer address keeps working.
+     * The host must be the designer host or one of its subdomains, with a port or not.
      *
      * @param string $html Email HTML
      *
@@ -235,14 +241,14 @@ class ImageImporter
      */
     private function designerAddresses(string $html): ?array
     {
-        $encodedQuote = '&(?:quot|apos|\#0*3[49]|\#x0*2[27]);';
-        $otherChar    = '(?!'.$encodedQuote.')[^\s"\'<>()]';
-        $char         = '(?!\1)[^\s"\'<>()]';
-        $found        = [];
+        $addressChar   = '(?!\1)[^\s"\'<>()]';
+        $addressPrefix = '(?:(?<![^\s"\'<>])[^\s"\'<>/?\#&=]{0,50}?=?|url\(\s*|(&(?:quot|apos|\#0*3[49]|\#x0*2[27]);))';
+        $found         = [];
         foreach ($this->settings->designerHosts() as $host) {
-            $designerHost = '(?:[a-z0-9-]+\.)*'.$this->wholeHost($host);
-            $otherAddress = '(?:https?:)?//(?!'.$designerHost.')[a-z0-9.-]+(?::\d+)?[/?\#](?:'.$otherChar.'|\('.$otherChar.'*\))*(*SKIP)(*FAIL)';
-            $finds        = $this->captures('#'.$otherAddress.'|('.$encodedQuote.')?((?:https?:)?//'.$designerHost.'(?::\d+)?(?:[/?\#](?:'.$char.'|\('.$char.'*\))*)?)#i', $html, [2]);
+            $storageHost    = '(?:https?:)?//(?:[a-z0-9-]+\.)*'.$this->wholeHost($host);
+            $otherAttribute = '\b(?:href|src|background|poster)\s*+=\s*+(?:"\s*+(?!'.$storageHost.')[^"]*+"|\'\s*+(?!'.$storageHost.')[^\']*+\'|(?!["\'&]|'.$storageHost.')[^\s>]++)(*SKIP)(*FAIL)';
+            $storageAddress = $storageHost.'(?::\d+)?(?:[/?\#](?:'.$addressChar.'|\('.$addressChar.'*\))*)?';
+            $finds          = $this->captures('#'.$otherAttribute.'|'.$addressPrefix.'('.$storageAddress.')#i', $html, [2]);
             if (null === $finds) {
                 return null;
             }
