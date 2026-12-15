@@ -104,7 +104,8 @@ final class ImageImporterTest extends TestCase
         $html = '<td style="background-image:url(&#x27;https://cdn.example.org/c.png&#x27;)">'
             .'<img srcset="https://cdn.example.org/w_600,c_scale/b.png 2x">'
             .'<img src=https://media.beefree.cloud/unquoted.png>'
-            .'<a href="https://media.beefree.cloud/large.png">view</a>';
+            .'<a href="https://media.beefree.cloud/large.png">view</a>'
+            .'<a href="https://d15k2d11r6t6rl.cloudfront.net/large.png">open</a>';
 
         $result = $this->importer($client)->import($html, microtime(true) + 10);
 
@@ -112,7 +113,8 @@ final class ImageImporterTest extends TestCase
         self::assertStringContainsString('url(&#x27;'.$copy.'&#x27;)', $result->html);
         self::assertStringContainsString('srcset="'.$copy.' 2x"', $result->html);
         self::assertStringContainsString('src='.$copy.'>', $result->html);
-        self::assertStringContainsString('href="'.$copy.'"', $result->html);
+        self::assertStringContainsString('href="'.$copy.'">view<', $result->html);
+        self::assertStringContainsString('href="'.$copy.'">open<', $result->html);
         self::assertStringNotContainsString('cdn.example.org', $result->html);
         self::assertStringNotContainsString('media.beefree.cloud', $result->html);
     }
@@ -752,11 +754,12 @@ final class ImageImporterTest extends TestCase
     {
         $requests = $this->log();
         $result   = $this->importer($this->recording($requests, static fn (): MockResponse => new MockResponse(self::PNG)))
-            ->import('<p>See media.beefree.cloud and imgdist.com, not https://mediaxbeefree.cloud/a.png</p>', microtime(true) + 30);
+            ->import('<p>See media.beefree.cloud, d15k2d11r6t6rl.cloudfront.net and imgdist.com, not https://mediaxbeefree.cloud/a.png or other.cloudfront.net</p>', microtime(true) + 30);
 
         self::assertCount(0, $requests);
         self::assertSame([
             ['url' => 'media.beefree.cloud', 'reason' => 'An address on the designer\'s storage is still in the HTML.'],
+            ['url' => 'd15k2d11r6t6rl.cloudfront.net', 'reason' => 'An address on the designer\'s storage is still in the HTML.'],
             ['url' => 'imgdist.com', 'reason' => 'An address on the designer\'s storage is still in the HTML.'],
         ], $result->failures);
     }

@@ -61,7 +61,7 @@ return [
         'rge_studio_connector_marker_images'             => '[FIX IMAGES]',
         'rge_studio_connector_marker_other'              => '[FIX EMAIL]',
         'rge_studio_connector_image_folder'              => 'rge-studio',
-        'rge_studio_connector_designer_hosts'            => ['media.beefree.cloud', 'imgdist.com'],
+        'rge_studio_connector_designer_hosts'            => ['media.beefree.cloud', 'd15k2d11r6t6rl.cloudfront.net', 'imgdist.com'],
         'rge_studio_connector_language_regions'          => ['pt_BR'],
         'rge_studio_connector_pasted_unsubscribe_paths'  => ['/email/unsubscribe/', '/email/dnc/'],
         'rge_studio_connector_max_body_bytes'            => 10485760,

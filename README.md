@@ -67,7 +67,7 @@ Every other setting is a Mautic parameter, set in `config/local.php`.
 | `rge_studio_connector_marker_images` | `[FIX IMAGES]` | Name marker for an image not copied |
 | `rge_studio_connector_marker_other` | `[FIX EMAIL]` | Name marker for any other problem |
 | `rge_studio_connector_image_folder` | `rge-studio` | Folder under `media/images` for copied images |
-| `rge_studio_connector_designer_hosts` | `media.beefree.cloud`, `imgdist.com` | Image hosts whose addresses are copied wherever they appear, and flagged if one stays |
+| `rge_studio_connector_designer_hosts` | `media.beefree.cloud`, `d15k2d11r6t6rl.cloudfront.net`, `imgdist.com` | Image hosts whose addresses are copied wherever they appear, and flagged if one stays |
 | `rge_studio_connector_language_regions` | `pt_BR` | Language codes that keep their region when a design's language has one. Any other region is dropped |
 | `rge_studio_connector_pasted_unsubscribe_paths` | `/email/unsubscribe/`, `/email/dnc/` | Paths that show a pasted unsubscribe address |
 | `rge_studio_connector_max_body_bytes` | 10 MB | Largest export accepted |

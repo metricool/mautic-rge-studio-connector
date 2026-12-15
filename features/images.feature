@@ -46,6 +46,7 @@ Feature: Images are copied into Mautic
       | <div style="background-image:url(&#x27;https://cdn.example.org/a.png&#x27;)">    | cdn.example.org     |
       | <div style="background-image:url(&quot;https://media.beefree.cloud/a.png&quot;)"> | media.beefree.cloud |
       | <a href="https://media.beefree.cloud/large.png">view</a>                         | media.beefree.cloud |
+      | <a href="https://d15k2d11r6t6rl.cloudfront.net/large.png">view</a>               | d15k2d11r6t6rl.cloudfront.net |
       | <img src="//cdn.example.org/a.png">                                              | cdn.example.org     |
 
   Scenario: An address on the designer's storage holding parentheses is copied once, whole
