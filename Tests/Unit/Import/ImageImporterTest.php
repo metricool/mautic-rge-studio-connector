@@ -258,6 +258,14 @@ final class ImageImporterTest extends TestCase
         yield 'link without quotes' => ['<a href=https://track.example.org/r?next=&apos;https://media.beefree.cloud/a.png&apos;&amp;sig=abc>view</a>', 'media.beefree.cloud'];
         yield 'parameter named src' => ['<a href="https://resize.example.org/r?src=https://media.beefree.cloud/a.png&amp;w=2">view</a>', 'media.beefree.cloud'];
         yield 'address in the text' => ['<p>https://track.example.org/r?next=https://media.beefree.cloud/a.png&amp;sig=abc</p>', 'media.beefree.cloud'];
+        yield 'encoded quote before it, in the text' => ['<p>https://track.example.org/r?next=&apos;https://media.beefree.cloud/a.png&amp;sig=abc</p>', 'media.beefree.cloud'];
+        yield 'personalised srcset' => ['<img srcset="https://images.example.org/%7Bcontactfield%7D?u=&apos;https://media.beefree.cloud/a.png&apos;&amp;w=2 2x">', 'media.beefree.cloud'];
+        yield 'personalised CSS image, encoded quotes' => ['<td style="background:url(\'https://images.example.org/%7Bcontactfield%7D?u=&apos;https://media.beefree.cloud/a.png&apos;&amp;w=2\')">', 'media.beefree.cloud'];
+        yield 'personalised CSS image, no quotes' => ['<td style="background:url(https://images.example.org/%7Bcontactfield%7D?u=&apos;https://media.beefree.cloud/a.png&apos;&amp;w=2)">', 'media.beefree.cloud'];
+        yield 'CSS in a link' => ['<a href="https://track.example.org/r?css=url(https://media.beefree.cloud/a.png)&amp;sig=abc">view</a>', 'media.beefree.cloud'];
+        yield 'src in the text of a link' => ['<a href="mailto:?body=See src=https://media.beefree.cloud/a.png&amp;subject=Hi">share</a>', 'media.beefree.cloud'];
+        yield 'user name in a link' => ['<a href="https://media.beefree.cloud@track.example.org/r">view</a>', 'media.beefree.cloud'];
+        yield 'user name in the text' => ['<p>https://media.beefree.cloud:443@track.example.org/r</p>', 'media.beefree.cloud'];
     }
 
     /**
@@ -295,6 +303,7 @@ final class ImageImporterTest extends TestCase
         yield 'list of sizes' => ['<td data-sizes="https://cdn.example.org/a.png 1x,COPY 2x">'];
         yield 'CSS url(), after another' => ['<style>@font-face{src:url(https://cdn.example.org/a.woff2),url( COPY )}</style>'];
         yield 'text after a very long word' => ['<p>'.str_repeat('a', 2000000).' COPY</p>'];
+        yield 'link after broken CSS' => ['<td style="background:url(\'a.png)"><a href="COPY">view</a><td style="background:url(\'b.png\')">'];
         yield 'text after a word' => ['<p>View:COPY</p>'];
         yield 'text in parentheses' => ['<p>(COPY)</p>'];
     }
@@ -310,14 +319,14 @@ final class ImageImporterTest extends TestCase
         $requests = $this->log();
         $client   = $this->recording($requests, static fn (string $method, string $url): MockResponse => new MockResponse(self::PNG.$url));
         $html     = '<a href="https://imgdist.com.example.org/offer">offer</a><a href="https://notimgdist.com/x">x</a>'
-            .'<a href="https://cdn.imgdist.com:8443/p.png">p</a>';
+            .'<a href="https://cdn.imgdist.com:8443/p.png">p</a><p>https://cdn.imgdist.com:8443/p.png</p>';
 
         $result = $this->importer($client)->import($html, microtime(true) + 30);
 
         $copy = 'https://mautic.example.com/media/images/rge-studio/'.hash('sha256', self::PNG.'https://cdn.imgdist.com:8443/p.png').'.png';
         self::assertSame(['https://cdn.imgdist.com:8443/p.png'], array_map(static fn (array $request): string => $request['url'], $requests->getArrayCopy()));
         self::assertSame([], $result->failures);
-        self::assertSame('<a href="https://imgdist.com.example.org/offer">offer</a><a href="https://notimgdist.com/x">x</a><a href="'.$copy.'">p</a>', $result->html);
+        self::assertSame('<a href="https://imgdist.com.example.org/offer">offer</a><a href="https://notimgdist.com/x">x</a><a href="'.$copy.'">p</a><p>'.$copy.'</p>', $result->html);
     }
 
     /**
@@ -616,16 +625,20 @@ final class ImageImporterTest extends TestCase
         $client = new MockHttpClient(static fn (string $method, string $url): MockResponse => new MockResponse(self::PNG.$url));
         $html   = '<img src="https://cdn.example.org/1.png"><img src=\'https://cdn.example.org/2.png\'><img src=https://cdn.example.org/3.png>'
             .'<img srcset="https://cdn.example.org/4.png 1x, https://cdn.example.org/5.png 2x"><img srcset=\'https://cdn.example.org/6.png 2x\'>'
-            .'<img src=" https://cdn.example.org/7.png "><img alt="x"data-src="https://cdn.example.org/8.png">';
+            .'<img src=" https://cdn.example.org/7.png "><img alt="x"data-src="https://cdn.example.org/8.png">'
+            .'<img/src="https://cdn.example.org/9.png"><img alt="x"/src="https://cdn.example.org/10.png">'
+            .'<img hidden/src="https://cdn.example.org/11.png">';
 
         $result = $this->importer($client)->import($html, microtime(true) + 30);
 
         $copy = fn (int $number): string => 'https://mautic.example.com/media/images/rge-studio/'.hash('sha256', self::PNG.'https://cdn.example.org/'.$number.'.png').'.png';
-        self::assertSame(8, $result->copied);
+        self::assertSame(11, $result->copied);
         self::assertSame(
             '<img src="'.$copy(1).'"><img src=\''.$copy(2).'\'><img src='.$copy(3).'>'
             .'<img srcset="'.$copy(4).' 1x, '.$copy(5).' 2x"><img srcset=\''.$copy(6).' 2x\'>'
-            .'<img src=" '.$copy(7).' "><img alt="x"data-src="'.$copy(8).'">',
+            .'<img src=" '.$copy(7).' "><img alt="x"data-src="'.$copy(8).'">'
+            .'<img/src="'.$copy(9).'"><img alt="x"/src="'.$copy(10).'">'
+            .'<img hidden/src="'.$copy(11).'">',
             $result->html
         );
     }
@@ -718,8 +731,7 @@ final class ImageImporterTest extends TestCase
     }
 
     /**
-     * Plain images before and after personalised addresses are all replaced, and when the patterns cannot run, as
-     * when PCRE hits its backtracking limit, the HTML is kept as it is and flagged.
+     * Plain images before and after personalised addresses are all replaced.
      *
      * @return void
      */
@@ -733,20 +745,47 @@ final class ImageImporterTest extends TestCase
         $result = $this->importer(new MockHttpClient(new MockResponse(self::PNG)))->import($html, microtime(true) + 30);
 
         self::assertSame(str_replace('"https://cdn.example.org/a.png"', '"'.$copy.'"', $html), $result->html);
+    }
 
+    /**
+     * When patterns cannot run, as when PCRE hits its backtracking limit, the HTML is flagged. The images found by
+     * the other patterns are still copied, and everything else stays.
+     *
+     * @dataProvider backtrackingLimits
+     *
+     * @param string $limit Backtracking limit of PCRE
+     * @param string $image Address of the plain image after the import
+     *
+     * @return void
+     */
+    #[DataProvider('backtrackingLimits')]
+    public function testHtmlThatCannotBeSearchedIsFlagged(string $limit, string $image): void
+    {
+        $sizes     = '<img srcset="'.str_repeat('a', 5000).'">';
         $jit       = ini_get('pcre.jit');
         $backtrack = ini_get('pcre.backtrack_limit');
         ini_set('pcre.jit', '0');
-        ini_set('pcre.backtrack_limit', '1');
+        ini_set('pcre.backtrack_limit', $limit);
         try {
-            $failed = $this->importer(new MockHttpClient(new MockResponse(self::PNG)))->import('<img src="https://cdn.example.org/a.png">', microtime(true) + 30);
+            $result = $this->importer(new MockHttpClient(new MockResponse(self::PNG)))->import('<img src="https://cdn.example.org/a.png">'.$sizes, microtime(true) + 30);
         } finally {
             ini_set('pcre.jit', false === $jit ? '1' : $jit);
             ini_set('pcre.backtrack_limit', false === $backtrack ? '1000000' : $backtrack);
         }
 
-        self::assertSame('<img src="https://cdn.example.org/a.png">', $failed->html);
-        self::assertSame([['url' => 'HTML', 'reason' => 'It could not be searched for images, so some may not be copied.']], $failed->failures);
+        self::assertSame('<img src="'.$image.'">'.$sizes, $result->html);
+        self::assertSame([['url' => 'HTML', 'reason' => 'It could not be searched for images, so some may not be copied.']], $result->failures);
+    }
+
+    /**
+     * Backtracking limits, each with the address the plain image has after the import.
+     *
+     * @return iterable<string, array{string, string}>
+     */
+    public static function backtrackingLimits(): iterable
+    {
+        yield 'no pattern runs' => ['1', 'https://cdn.example.org/a.png'];
+        yield 'only the srcset pattern fails' => ['1000', 'https://mautic.example.com/media/images/rge-studio/'.hash('sha256', self::PNG).'.png'];
     }
 
     /**
