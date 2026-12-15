@@ -46,6 +46,7 @@ Feature: Images are copied into Mautic
       | <div style="background-image:url(&#x27;https://cdn.example.org/a.png&#x27;)">    | cdn.example.org     |
       | <div style="background-image:url(&quot;https://media.beefree.cloud/a.png&quot;)"> | media.beefree.cloud |
       | <a href="https://media.beefree.cloud/large.png">view</a>                         | media.beefree.cloud |
+      | <a href="https://d15k2d11r6t6rl.cloudfront.net/large.png">view</a>               | d15k2d11r6t6rl.cloudfront.net |
       | <img src="//cdn.example.org/a.png">                                              | cdn.example.org     |
 
   Scenario: An address on the designer's storage holding parentheses is copied once, whole
@@ -166,6 +167,15 @@ Feature: Images are copied into Mautic
     When RGE Studio sends the design with the secret "current-secret"
     Then the email name is "[FIX IMAGES] Spring offer"
     And the email description contains "[FIX IMAGES] media.beefree.cloud: An address on the designer's storage is still in the HTML."
+
+  Scenario: An address on the designer's storage inside a longer address stays as designed and is flagged
+    Given a design 1234567 named "Spring offer" with a working unsubscribe link and the HTML:
+      """
+      <a href="https://track.example.org/r?next=https://media.beefree.cloud/a.png&amp;sig=abc">view</a>
+      """
+    When RGE Studio sends the design with the secret "current-secret"
+    Then the email HTML contains "https://track.example.org/r?next=https://media.beefree.cloud/a.png&amp;sig=abc"
+    And the email name is "[FIX IMAGES] Spring offer"
 
   Scenario: A new export tries the failed images again and clears the marker
     Given the image server answers "https://media.beefree.cloud/a.png" with status 404

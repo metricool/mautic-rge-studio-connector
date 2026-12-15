@@ -76,9 +76,8 @@ class ImageImporter
      *
      * Covers src, background and poster attributes (quoted or not), srcset lists, CSS url() values
      * outside @import and @font-face, and any address on the designer's image storage, inside Outlook
-     * conditional comments too. Addresses already on this Mautic, and addresses holding a Mautic token
-     * such as a personalised image, are left out. Where two finds overlap, the first one is kept, and the
-     * longer one when both start at the same place.
+     * conditional comments too. Links to other hosts, addresses already on this Mautic, and addresses holding
+     * a Mautic token such as a personalised image, are left out with everything inside them.
      *
      * @param string $html Email HTML
      *
@@ -86,22 +85,37 @@ class ImageImporter
      */
     private function references(string $html): array
     {
-        $found    = [];
-        $readable = true;
-        foreach ([$this->attributeAddresses($html), $this->srcsetAddresses($html), $this->cssAddresses($html), $this->designerAddresses($html)] as $finds) {
-            if (null === $finds) {
-                $readable = false;
-                continue;
-            }
-            array_push($found, ...$finds);
+        $links  = $this->attributeValues($html, 'href');
+        $images = [$this->attributeValues($html, 'src|background|poster'), $this->srcsetAddresses($html), $this->cssAddresses($html), $this->designerAddresses($html)];
+
+        $finds = [];
+        foreach ($links ?? [] as [$link, $start]) {
+            $finds[] = [$link, $start, $this->linkedDesignerImage($link)];
+        }
+        foreach (array_merge(...array_filter($images)) as [$image, $start]) {
+            $finds[] = [$image, $start, $this->absolute($image)];
         }
 
+        return [$this->separateReferences($finds), null !== $links && !in_array(null, $images, true)];
+    }
+
+    /**
+     * Finds with a download address that are not inside another find, in the order they appear.
+     *
+     * Where two finds overlap, the first one is kept, and the longer one when both start at the same place. A find
+     * without a download address takes part too, so nothing inside it is replaced, unless it holds a tag, because
+     * then it is broken HTML and not an address.
+     *
+     * @param list<array{string, int, string|null}> $finds Texts found, each with its offset and download address
+     *
+     * @return list<array{start: int, length: int, url: string}>
+     */
+    private function separateReferences(array $finds): array
+    {
         $candidates = [];
-        foreach ($found as [$raw, $start]) {
-            $trimmed = trim($raw);
-            $url     = $this->absolute($trimmed);
-            if ('' !== $trimmed && null !== $url) {
-                $candidates[] = ['start' => $start + strlen($raw) - strlen(ltrim($raw)), 'length' => strlen($trimmed), 'url' => $url];
+        foreach ($finds as [$raw, $start, $url]) {
+            if (null !== $url || false === strpbrk($raw, '<>')) {
+                $candidates[] = ['start' => $start + strlen($raw) - strlen(ltrim($raw)), 'length' => strlen(trim($raw)), 'url' => $url];
             }
         }
 
@@ -110,13 +124,16 @@ class ImageImporter
         $references = [];
         $end        = 0;
         foreach ($candidates as $candidate) {
-            if ($candidate['start'] >= $end) {
+            if ($candidate['start'] < $end) {
+                continue;
+            }
+            $end = $candidate['start'] + $candidate['length'];
+            if (null !== $candidate['url']) {
                 $references[] = $candidate;
-                $end          = $candidate['start'] + $candidate['length'];
             }
         }
 
-        return [$references, $readable];
+        return $references;
     }
 
     /**
@@ -151,15 +168,20 @@ class ImageImporter
     }
 
     /**
-     * Addresses in src, background and poster attributes, quoted or not.
+     * Values of the given attributes, quoted or not.
      *
-     * @param string $html Email HTML
+     * The name may have a prefix, as in data-src, and must follow a space, a quote or a slash as in <img/src, so a
+     * link parameter named src is not taken for an attribute. A value that starts with an encoded quote, as in HTML
+     * kept inside an attribute, is left out.
+     *
+     * @param string $html  Email HTML
+     * @param string $names Attribute names, separated by |
      *
      * @return list<array{string, int}>|null Null when the pattern could not run
      */
-    private function attributeAddresses(string $html): ?array
+    private function attributeValues(string $html, string $names): ?array
     {
-        return $this->captures('/\b(?:src|background|poster)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+))/i', $html, [1, 2, 3]);
+        return $this->captures('/(?:(?<![^\s"\'])|<)(?:[\w:.-]{0,50}\/)?[\w:.-]{0,50}\b(?:'.$names.')\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>&][^\s"\'>]*))/i', $html, [1, 2, 3]);
     }
 
     /**
@@ -221,12 +243,14 @@ class ImageImporter
     }
 
     /**
-     * Every address on the designer's image storage, wherever it appears.
+     * Every address on the designer's image storage that stands on its own, wherever it appears.
+     *
+     * It must be between two equal encoded quotes such as &quot;, or follow a CSS url( or a space, quote or tag, with
+     * at most a word and an equals sign in between. Any other address is part of a longer one.
      *
      * An address may hold balanced parentheses, as in hero(1).png, and ends before an unbalanced one, as in
-     * an unquoted CSS url(). An address that follows an encoded quote such as &quot; ends before the same
-     * encoded quote, which closes a CSS url() inside an attribute. Any other encoded quote is part of it.
-     * The host must be the designer host or one of its subdomains, with a port or not.
+     * an unquoted CSS url(). An encoded quote that did not open the address is part of it. The host must be the
+     * designer host or one of its subdomains, with a port or not, and without a user name before it.
      *
      * @param string $html Email HTML
      *
@@ -234,10 +258,12 @@ class ImageImporter
      */
     private function designerAddresses(string $html): ?array
     {
-        $char  = '(?!\1)[^\s"\'<>()]';
-        $found = [];
+        $addressChar   = '(?!\1)[^\s"\'<>()]';
+        $addressPrefix = '(?:(?<![^\s"\'<>])[^\s"\'<>/?\#&=]{0,50}?=?|url\(\s*|(&(?:quot|apos|\#0*3[49]|\#x0*2[27]);))';
+        $found         = [];
         foreach ($this->settings->designerHosts() as $host) {
-            $finds = $this->captures('#(&(?:quot|apos|\#0*3[49]|\#x0*2[27]);)?((?:https?:)?//(?:[a-z0-9-]+\.)*'.$this->wholeHost($host).'(?::\d+)?(?:[/?\#](?:'.$char.'|\('.$char.'*\))*)?)#i', $html, [2]);
+            $origin = '(?:https?:)?//(?![^\s"\'<>/?\#]*@)(?:[a-z0-9-]+\.)*'.$this->wholeHost($host).'(?::\d+)?';
+            $finds  = $this->captures('#'.$addressPrefix.'('.$origin.'(?:[/?\#](?:'.$addressChar.'|\('.$addressChar.'*\))*)?)(?(1)(?=\1))#i', $html, [2]);
             if (null === $finds) {
                 return null;
             }
@@ -245,6 +271,26 @@ class ImageImporter
         }
 
         return $found;
+    }
+
+    /**
+     * Download address of a link to the designer's image storage, or null when it goes anywhere else.
+     *
+     * @param string $link Link as found in the HTML
+     *
+     * @return string|null
+     */
+    private function linkedDesignerImage(string $link): ?string
+    {
+        $url      = $this->absolute($link);
+        $linkHost = (string) parse_url((string) $url, PHP_URL_HOST);
+        foreach ($this->settings->designerHosts() as $host) {
+            if (1 === preg_match('#^(?:[a-z0-9-]+\.)*'.$this->wholeHost($host).'#i', $linkHost)) {
+                return $url;
+            }
+        }
+
+        return null;
     }
 
     /**
