@@ -168,6 +168,15 @@ Feature: Images are copied into Mautic
     Then the email name is "[FIX IMAGES] Spring offer"
     And the email description contains "[FIX IMAGES] media.beefree.cloud: An address on the designer's storage is still in the HTML."
 
+  Scenario: An address on the designer's storage inside a longer address stays as designed and is flagged
+    Given a design 1234567 named "Spring offer" with a working unsubscribe link and the HTML:
+      """
+      <a href="https://track.example.org/r?next=https://media.beefree.cloud/a.png&amp;sig=abc">view</a>
+      """
+    When RGE Studio sends the design with the secret "current-secret"
+    Then the email HTML contains "https://track.example.org/r?next=https://media.beefree.cloud/a.png&amp;sig=abc"
+    And the email name is "[FIX IMAGES] Spring offer"
+
   Scenario: A new export tries the failed images again and clears the marker
     Given the image server answers "https://media.beefree.cloud/a.png" with status 404
     And a design 1234567 named "Spring offer" with a working unsubscribe link and the HTML:

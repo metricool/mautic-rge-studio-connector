@@ -214,6 +214,64 @@ final class ImageImporterTest extends TestCase
     }
 
     /**
+     * A designer address inside a longer address stays as designed and is reported, so the longer one keeps working.
+     *
+     * @dataProvider designerAddressesInsideLongerOnes
+     *
+     * @param string $html Email HTML
+     * @param string $host Designer host reported
+     *
+     * @return void
+     */
+    #[DataProvider('designerAddressesInsideLongerOnes')]
+    public function testDesignerAddressesInsideALongerAddressStay(string $html, string $host): void
+    {
+        $requests = $this->log();
+        $result   = $this->importer($this->recording($requests, static fn (): MockResponse => new MockResponse(self::PNG)))->import($html, microtime(true) + 30);
+
+        self::assertCount(0, $requests);
+        self::assertSame($html, $result->html);
+        self::assertSame([['url' => $host, 'reason' => 'An address on the designer\'s storage is still in the HTML.']], $result->failures);
+    }
+
+    /**
+     * Longer addresses that hold a designer address, each with the designer host it holds.
+     *
+     * @return iterable<string, array{string, string}>
+     */
+    public static function designerAddressesInsideLongerOnes(): iterable
+    {
+        yield 'redirect link' => ['<a href="https://track.example.org/r?next=https://media.beefree.cloud/a.png&amp;sig=abc">view</a>', 'media.beefree.cloud'];
+        yield 'no scheme, with a port' => ['<a href="//track.example.org:8443?next=//d15k2d11r6t6rl.cloudfront.net/a.png&amp;sig=abc">view</a>', 'd15k2d11r6t6rl.cloudfront.net'];
+        yield 'parentheses before it' => ['<a href="https://track.example.org/r(1)?next=https://media.beefree.cloud/a.png">view</a>', 'media.beefree.cloud'];
+        yield 'personalised image' => ['<img src="https://images.example.org/{contactfield=firstname}?u=https://media.beefree.cloud/a.png">', 'media.beefree.cloud'];
+    }
+
+    /**
+     * A designer address that only follows another address is copied, and the other one stays.
+     *
+     * @return void
+     */
+    public function testDesignerAddressesAfterAnotherAddressAreCopied(): void
+    {
+        $client = new MockHttpClient(static fn (): MockResponse => new MockResponse(self::PNG));
+        $copy   = 'https://mautic.example.com/media/images/rge-studio/'.hash('sha256', self::PNG).'.png';
+
+        $result = $this->importer($client)->import(
+            '<td data-images="&quot;https://cdn.example.org/a.png&quot;,&quot;https://media.beefree.cloud/b.png&quot;">'
+            .'<a href=https://cdn.example.org/c.png>c</a><a href=https://media.beefree.cloud/d.png>d</a>',
+            microtime(true) + 30
+        );
+
+        self::assertSame([], $result->failures);
+        self::assertSame(
+            '<td data-images="&quot;https://cdn.example.org/a.png&quot;,&quot;'.$copy.'&quot;">'
+            .'<a href=https://cdn.example.org/c.png>c</a><a href='.$copy.'>d</a>',
+            $result->html
+        );
+    }
+
+    /**
      * Only a designer host or one of its subdomains counts, with a port or not, so another host that holds its
      * name is left as designed and not flagged.
      *

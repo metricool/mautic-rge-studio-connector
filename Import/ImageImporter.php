@@ -221,12 +221,13 @@ class ImageImporter
     }
 
     /**
-     * Every address on the designer's image storage, wherever it appears.
+     * Every address on the designer's image storage, wherever it appears but inside a longer address.
      *
      * An address may hold balanced parentheses, as in hero(1).png, and ends before an unbalanced one, as in
      * an unquoted CSS url(). An address that follows an encoded quote such as &quot; ends before the same
      * encoded quote, which closes a CSS url() inside an attribute. Any other encoded quote is part of it.
-     * The host must be the designer host or one of its subdomains, with a port or not.
+     * The host must be the designer host or one of its subdomains, with a port or not. An address on another
+     * host is skipped whole, up to an encoded quote, so a redirect link that holds a designer address keeps working.
      *
      * @param string $html Email HTML
      *
@@ -234,10 +235,14 @@ class ImageImporter
      */
     private function designerAddresses(string $html): ?array
     {
-        $char  = '(?!\1)[^\s"\'<>()]';
-        $found = [];
+        $encodedQuote = '&(?:quot|apos|\#0*3[49]|\#x0*2[27]);';
+        $otherChar    = '(?!'.$encodedQuote.')[^\s"\'<>()]';
+        $char         = '(?!\1)[^\s"\'<>()]';
+        $found        = [];
         foreach ($this->settings->designerHosts() as $host) {
-            $finds = $this->captures('#(&(?:quot|apos|\#0*3[49]|\#x0*2[27]);)?((?:https?:)?//(?:[a-z0-9-]+\.)*'.$this->wholeHost($host).'(?::\d+)?(?:[/?\#](?:'.$char.'|\('.$char.'*\))*)?)#i', $html, [2]);
+            $designerHost = '(?:[a-z0-9-]+\.)*'.$this->wholeHost($host);
+            $otherAddress = '(?:https?:)?//(?!'.$designerHost.')[a-z0-9.-]+(?::\d+)?[/?\#](?:'.$otherChar.'|\('.$otherChar.'*\))*(*SKIP)(*FAIL)';
+            $finds        = $this->captures('#'.$otherAddress.'|('.$encodedQuote.')?((?:https?:)?//'.$designerHost.'(?::\d+)?(?:[/?\#](?:'.$char.'|\('.$char.'*\))*)?)#i', $html, [2]);
             if (null === $finds) {
                 return null;
             }
