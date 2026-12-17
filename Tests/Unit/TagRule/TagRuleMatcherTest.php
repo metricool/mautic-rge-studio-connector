@@ -28,12 +28,11 @@ final class TagRuleMatcherTest extends TestCase
         $values = (new TagRuleMatcher($store, SettingsStub::create()))->ruleValues([' PR ', 'pr', 'News'], 'es', $problems);
 
         self::assertSame(array_fill_keys(RuleValues::FIELDS, null), $values->toRow());
-        self::assertSame([], $values->ruleLabels);
         self::assertSame($this->problems(), $problems);
     }
 
     /**
-     * A rule for any language applies to every design with the tag, and its label is listed.
+     * A rule for any language applies to every design with the tag.
      *
      * @return void
      */
@@ -48,7 +47,6 @@ final class TagRuleMatcherTest extends TestCase
             RuleValues::CATEGORY_ID      => 4,
             RuleValues::SEGMENT_IDS      => null,
         ], $values->toRow());
-        self::assertSame(['pr'], $values->ruleLabels);
     }
 
     /**
@@ -75,7 +73,6 @@ final class TagRuleMatcherTest extends TestCase
             RuleValues::CATEGORY_ID      => 4,
             RuleValues::SEGMENT_IDS      => null,
         ], $values->toRow());
-        self::assertSame(['pr', 'pr (pt)', 'pr (pt_BR)'], $values->ruleLabels);
     }
 
     /**
@@ -93,7 +90,6 @@ final class TagRuleMatcherTest extends TestCase
 
         self::assertSame('Press', $this->match($rules, ['pr'], 'pt')->value(RuleValues::FROM_NAME));
         self::assertSame('Press', $this->match($rules, ['pr'], null)->value(RuleValues::FROM_NAME));
-        self::assertSame(['pr'], $this->match($rules, ['pr'], null)->ruleLabels);
     }
 
     /**
@@ -115,7 +111,6 @@ final class TagRuleMatcherTest extends TestCase
             RuleValues::CATEGORY_ID      => 6,
             RuleValues::SEGMENT_IDS      => null,
         ], $values->toRow());
-        self::assertSame(['news', 'sender'], $values->ruleLabels);
     }
 
     /**
@@ -195,7 +190,6 @@ final class TagRuleMatcherTest extends TestCase
         ], ['news', 'pr'], 'es', $problems);
 
         self::assertNull($values->value(RuleValues::FROM_NAME));
-        self::assertSame(['news', 'pr (es)'], $values->ruleLabels);
         self::assertSame(['The tag rules for news and pr disagree on the From name, so it was not set.'], $problems[ConnectorSettings::MARKER_OTHER]);
     }
 

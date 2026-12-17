@@ -47,12 +47,10 @@ class TagRuleMatcher
 
         $languageChain = $this->languageChain($language);
         $rulesByTag    = [];
-        $ruleLabels    = [];
         foreach ($rules as $rule) {
             $rank = array_search($rule->getLanguage(), $languageChain, true);
             if (false !== $rank) {
                 $rulesByTag[$rule->getTag()][$rank] = $rule;
-                $ruleLabels[]                       = $rule->label();
             }
         }
 
@@ -62,7 +60,7 @@ class TagRuleMatcher
             $tagValues[(string) $tag] = $this->tagValues($rulesByRank);
         }
 
-        $values = RuleValues::fromRow([], $ruleLabels);
+        $values = RuleValues::none();
         foreach (RuleValues::FIELDS as $field) {
             $values = $values->with($field, $this->agreedValue($field, $tagValues, $problems));
         }

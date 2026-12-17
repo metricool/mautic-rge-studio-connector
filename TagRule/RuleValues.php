@@ -31,10 +31,9 @@ final class RuleValues
     /**
      * Build the values.
      *
-     * @param array<string, string|int|null> $values     Value per field, keyed by the FIELDS constants
-     * @param list<string>                   $ruleLabels Labels of the tag rules the values came from
+     * @param array<string, string|int|null> $values Value per field, keyed by the FIELDS constants
      */
-    private function __construct(private array $values, public readonly array $ruleLabels)
+    private function __construct(private array $values)
     {
     }
 
@@ -45,7 +44,7 @@ final class RuleValues
      */
     public static function none(): self
     {
-        return new self([], []);
+        return new self([]);
     }
 
     /**
@@ -63,7 +62,7 @@ final class RuleValues
             self::REPLY_TO_ADDRESS => $rule->getReplyToAddress(),
             self::CATEGORY_ID      => $rule->getCategoryId(),
             self::SEGMENT_IDS      => $rule->getSegmentIds(),
-        ], [$rule->label()]);
+        ]);
     }
 
     /**
@@ -105,19 +104,18 @@ final class RuleValues
     /**
      * Values read from a row whose columns are named like the FIELDS constants.
      *
-     * @param array<string, mixed> $row        Row to read
-     * @param list<string>         $ruleLabels Labels of the tag rules the values came from
+     * @param array<string, mixed> $row Row to read
      *
      * @return self
      */
-    public static function fromRow(array $row, array $ruleLabels = []): self
+    public static function fromRow(array $row): self
     {
         $values = [];
         foreach (self::FIELDS as $field) {
             $values[$field] = self::clean($field, $row[$field] ?? null);
         }
 
-        return new self($values, $ruleLabels);
+        return new self($values);
     }
 
     /**
@@ -155,7 +153,7 @@ final class RuleValues
         $values         = $this->values;
         $values[$field] = self::clean($field, $value);
 
-        return new self($values, $this->ruleLabels);
+        return new self($values);
     }
 
     /**
