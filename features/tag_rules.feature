@@ -17,7 +17,6 @@ Feature: Tag rules fill the email settings
     And the email From address is "press@example.com"
     And the email Reply-To address is "reply@example.com"
     And the email category is "Press"
-    And the email description says "Tag rules applied: pr."
 
   Scenario: A rule for the design language wins setting by setting
     Given a tag rule for "pr" in any language gives the From name "Press team" and the From address "press@example.com"
@@ -26,7 +25,6 @@ Feature: Tag rules fill the email settings
     When RGE Studio sends the design with the secret "current-secret"
     Then the email From name is "Equipo de prensa"
     And the email From address is "press@example.com"
-    And the email description says "Tag rules applied: pr, pr (es)."
 
   Scenario: A rule for a language applies to that language with a region
     Given a tag rule for "pr" in "pt" gives the From name "Imprensa"

@@ -54,6 +54,12 @@ Feature: Exporting the same design again
     And RGE Studio sends the design with the secret "current-secret"
     Then the email plain text version is empty
 
+  Scenario: An update without problems clears the description
+    Given the first email has a description
+    When the design subject changes to "New subject"
+    And RGE Studio sends the design with the secret "current-secret"
+    Then the email has no description
+
   Scenario: An email open in Mautic's editor is left alone and the export becomes a flagged copy
     Given another Mautic user has the first email open in the editor
     When the design subject changes to "New subject"

@@ -86,11 +86,10 @@ Feature: An export becomes a Mautic email
     When RGE Studio sends the design with the secret "current-secret"
     Then the email preheader field is empty
     And the email HTML contains "Twenty percent off"
-    And the email description contains "Preheader: Twenty percent off"
 
-  Scenario: The description says where the email comes from
+  Scenario: An email without problems has no description
     When RGE Studio sends the design with the secret "current-secret"
-    Then the email description starts with "Imported from RGE Studio. Design 1234567, status in_review."
+    Then the email has no description
 
   Scenario: A design without a subject is still imported and flagged
     Given the design has no subject and no title
