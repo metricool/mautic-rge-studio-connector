@@ -84,8 +84,6 @@ final class EmailImporterTest extends MauticMysqlTestCase
         self::assertSame('[FIX UNSUBSCRIBE] [FIX IMAGES] [FIX EMAIL] Spring offer', $email->getName());
         self::assertNull($email->getSubject());
         self::assertSame(implode("\n", [
-            'Imported from RGE Studio. Design 1234567, status in_review.',
-            'Preheader: Twenty percent off',
             '[FIX UNSUBSCRIBE] There is no working unsubscribe link. Use {unsubscribe_url} as the whole link address, or {unsubscribe_text} as text.',
             '[FIX IMAGES] https://cdn.example.org/missing.png: The image server answered 404.',
             '[FIX EMAIL] The design has both type tags (mautic-campaign and mautic-segment), so it was saved as a segment email.',
@@ -325,18 +323,38 @@ final class EmailImporterTest extends MauticMysqlTestCase
     }
 
     /**
-     * Without a status or a preheader the description holds only where the email comes from.
+     * An email without problems has no description.
      *
      * @return void
      */
-    public function testDescriptionWithoutStatusAndPreheader(): void
+    public function testNoDescriptionWithoutProblems(): void
     {
-        $result = $this->importer()->import($this->export(['status' => '', 'preheader' => '', 'meta_description' => '']), microtime(true));
+        $result = $this->importer()->import($this->export(), microtime(true));
 
         $email = $this->email($result);
         self::assertSame(0, $result->problems);
         self::assertSame('Spring offer', $email->getName());
-        self::assertSame('Imported from RGE Studio. Design 1234567.', $email->getDescription());
+        self::assertNull($email->getDescription());
+    }
+
+    /**
+     * An update without problems clears the description that an earlier import wrote.
+     *
+     * @return void
+     */
+    public function testUpdateWithoutProblemsClearsTheDescription(): void
+    {
+        $first = $this->importer()->import($this->export(['subject' => '', 'title' => '']), microtime(true));
+        self::assertSame('[FIX EMAIL] The design has no subject.', $this->email($first)->getDescription());
+        $this->em->clear();
+
+        $second = $this->importer()->import($this->export(), microtime(true));
+
+        $email = $this->email($second);
+        self::assertSame(ImportResult::UPDATED, $second->state);
+        self::assertSame($first->emailId, $second->emailId);
+        self::assertSame('Spring offer', $email->getName());
+        self::assertNull($email->getDescription());
     }
 
     /**
@@ -570,7 +588,7 @@ final class EmailImporterTest extends MauticMysqlTestCase
         $result = $this->importer()->import($this->export(['html' => self::WORKING.'<a href="javascript:alert(1)">x</a>']), microtime(true));
 
         self::assertSame(1, $result->problems);
-        self::assertStringEndsWith("\n[FIX EMAIL] A link address is not valid: javascript:alert(1)", (string) $this->email($result)->getDescription());
+        self::assertSame('[FIX EMAIL] A link address is not valid: javascript:alert(1)', $this->email($result)->getDescription());
     }
 
     /**
@@ -946,8 +964,7 @@ final class EmailImporterTest extends MauticMysqlTestCase
     }
 
     /**
-     * A new email gets the settings of the rules for its tags, the language rule winning setting by setting, and the
-     * description lists the rules applied.
+     * A new email gets the settings of the rules for its tags, the language rule winning setting by setting.
      *
      * @return void
      */
@@ -970,11 +987,7 @@ final class EmailImporterTest extends MauticMysqlTestCase
         self::assertSame('press@example.com', $email->getFromAddress());
         self::assertSame('reply@example.com', $email->getReplyToAddress());
         self::assertSame($category->getId(), $email->getCategory()?->getId());
-        self::assertSame(implode("\n", [
-            'Imported from RGE Studio. Design 1234567, status in_review.',
-            'Preheader: Twenty percent off',
-            'Tag rules applied: pr, pr (es).',
-        ]), $email->getDescription());
+        self::assertNull($email->getDescription());
         self::assertSame('Equipo de prensa', $store->emailRuleValues((int) $email->getId())->value(RuleValues::FROM_NAME));
     }
 
@@ -1005,7 +1018,6 @@ final class EmailImporterTest extends MauticMysqlTestCase
         self::assertNull($emailAfterFix->getFromAddress());
         self::assertSame('typed@example.com', $emailAfterFix->getReplyToAddress());
         self::assertNull($emailAfterFix->getCategory());
-        self::assertStringContainsString("\nTag rules applied: news.", (string) $emailAfterFix->getDescription());
         self::assertSame([
             RuleValues::FROM_NAME        => 'Newsletter',
             RuleValues::FROM_ADDRESS     => null,

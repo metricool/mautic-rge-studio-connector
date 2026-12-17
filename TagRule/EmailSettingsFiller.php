@@ -49,8 +49,7 @@ class EmailSettingsFiller
      * @param DesignExport                $export   Export being imported
      * @param array<string, list<string>> $problems Problems by marker kind, added to
      *
-     * @return RuleValues|null Settings to keep as the rules' last writes, with the labels of the rules applied, or null
-     *                         when the rule tables are missing
+     * @return RuleValues|null Settings to keep as the rules' last writes, or null when the rule tables are missing
      */
     public function fill(Email $email, DesignExport $export, array &$problems): ?RuleValues
     {
@@ -71,9 +70,8 @@ class EmailSettingsFiller
         $emailId        = $email->getId();
         $previousValues = null === $emailId ? RuleValues::none() : $this->store->emailRuleValues((int) $emailId);
         $isEmailSaved   = null === $emailId || $this->store->isEmailSavedSinceRulesWrote((int) $emailId);
-        $keptValues     = $this->writer->write($email, $ruleValues, $previousValues, $problems, $isEmailSaved);
 
-        return RuleValues::fromRow($keptValues->toRow(), $ruleValues->ruleLabels);
+        return $this->writer->write($email, $ruleValues, $previousValues, $problems, $isEmailSaved);
     }
 
     /**

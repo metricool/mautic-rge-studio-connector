@@ -12,7 +12,6 @@ final class DesignExport
      * @param string       $designId     Stable id of the design, the last number of its edit address
      * @param string       $name         Design name
      * @param string       $subject      Email subject
-     * @param string       $preheader    Preheader text
      * @param string       $html         Full email HTML
      * @param string       $status       Design status in RGE Studio
      * @param list<string> $tags         Design tags
@@ -23,7 +22,6 @@ final class DesignExport
         public readonly string $designId,
         public readonly string $name,
         public readonly string $subject,
-        public readonly string $preheader,
         public readonly string $html,
         public readonly string $status,
         public readonly array $tags,

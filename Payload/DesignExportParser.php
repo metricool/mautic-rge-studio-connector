@@ -41,14 +41,12 @@ class DesignExportParser
             throw new InvalidExportException('The export has no design address.');
         }
 
-        $subject   = $this->text($data, 'subject');
-        $preheader = $this->text($data, 'preheader');
+        $subject = $this->text($data, 'subject');
 
         return new DesignExport(
             $designId,
             trim($this->text($data, 'name')),
             trim('' !== $subject ? $subject : $this->text($data, 'title')),
-            trim('' !== $preheader ? $preheader : $this->text($data, 'meta_description')),
             $html,
             trim($this->text($data, 'status')),
             $this->tags($data['tags'] ?? []),

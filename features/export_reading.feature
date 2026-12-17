@@ -39,12 +39,6 @@ Feature: Reading a Custom Connector export
     When RGE Studio sends the design with the secret "current-secret"
     Then the email subject is "Our spring offer"
 
-  Scenario: The preheader falls back to the meta description
-    Given a design 1234567 named "Spring offer" with a working unsubscribe link
-    And the design has no preheader and the meta description "Twenty percent off"
-    When RGE Studio sends the design with the secret "current-secret"
-    Then the email description contains "Preheader: Twenty percent off"
-
   Scenario: An export that is not an email is ignored
     Given a design 1234567 named "Landing page" with a working unsubscribe link
     And the design template type is "page"
@@ -60,7 +54,6 @@ Feature: Reading a Custom Connector export
     And the design status is "draft"
     When RGE Studio sends the design with the secret "current-secret"
     Then one email exists for design 1234567
-    And the email description contains "Imported from RGE Studio. Design 1234567, status draft."
 
   Scenario: A status not accepted is ignored when accepted statuses are set
     Given the accepted statuses are "approved"

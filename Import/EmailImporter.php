@@ -182,7 +182,7 @@ class EmailImporter
         }
         $email->setSubject('' === $export->subject ? null : mb_substr($export->subject, 0, self::SUBJECT_LIMIT));
         $email->setName($this->name($export, $problems));
-        $email->setDescription($this->description($export, $problems, $ruleValues->ruleLabels ?? []));
+        $email->setDescription($this->description($problems));
 
         $this->actAs->run($user, fn () => $this->emailModel->saveEntity($email, false));
         $this->filler->saveKeptValues($email, $ruleValues, $this->now());
@@ -401,31 +401,22 @@ class EmailImporter
     }
 
     /**
-     * Email description: where it came from, its preheader, the tag rules applied and every problem found.
+     * Email description: every problem found, one per line, or null when there is none.
      *
-     * @param DesignExport                $export     Export
-     * @param array<string, list<string>> $problems   Problems by marker kind
-     * @param list<string>                $ruleLabels Labels of the tag rules applied
+     * @param array<string, list<string>> $problems Problems by marker kind
      *
-     * @return string
+     * @return string|null
      */
-    private function description(DesignExport $export, array $problems, array $ruleLabels): string
+    private function description(array $problems): ?string
     {
-        $lines = ['Imported from RGE Studio. Design '.$export->designId.('' !== $export->status ? ', status '.$export->status : '').'.'];
-        if ('' !== $export->preheader) {
-            $lines[] = 'Preheader: '.$export->preheader;
-        }
-        if ([] !== $ruleLabels) {
-            $lines[] = 'Tag rules applied: '.implode(', ', $ruleLabels).'.';
-        }
-
+        $lines = [];
         foreach ($problems as $kind => $list) {
             foreach ($list as $problem) {
                 $lines[] = $this->settings->marker($kind).' '.$problem;
             }
         }
 
-        return implode("\n", $lines);
+        return [] === $lines ? null : implode("\n", $lines);
     }
 
     /**

@@ -11,7 +11,7 @@ use PHPUnit\Framework\TestCase;
 final class RuleValuesTest extends TestCase
 {
     /**
-     * No values means null for every field and no rule labels.
+     * No values means null for every field.
      *
      * @return void
      */
@@ -22,7 +22,6 @@ final class RuleValuesTest extends TestCase
         foreach (RuleValues::FIELDS as $field) {
             self::assertNull($values->value($field), $field);
         }
-        self::assertSame([], $values->ruleLabels);
         self::assertSame(array_fill_keys(RuleValues::FIELDS, null), $values->toRow());
     }
 
@@ -41,7 +40,7 @@ final class RuleValuesTest extends TestCase
             RuleValues::CATEGORY_ID      => '9',
             RuleValues::SEGMENT_IDS      => ['12', 3, 12],
             'other'                      => 'ignored',
-        ], ['pr']);
+        ]);
 
         self::assertSame([
             RuleValues::FROM_NAME        => 'Press team',
@@ -50,7 +49,6 @@ final class RuleValuesTest extends TestCase
             RuleValues::CATEGORY_ID      => 9,
             RuleValues::SEGMENT_IDS      => '3,12',
         ], $values->toRow());
-        self::assertSame(['pr'], $values->ruleLabels);
 
         self::assertSame(RuleValues::DELETED_CATEGORY_ID, RuleValues::fromRow([RuleValues::CATEGORY_ID => '0'])->value(RuleValues::CATEGORY_ID));
         self::assertNull(RuleValues::fromRow([RuleValues::CATEGORY_ID => '-1'])->value(RuleValues::CATEGORY_ID));
@@ -60,7 +58,7 @@ final class RuleValuesTest extends TestCase
     }
 
     /**
-     * A rule gives its four values and its label.
+     * A rule gives its values.
      *
      * @return void
      */
@@ -85,7 +83,6 @@ final class RuleValuesTest extends TestCase
             RuleValues::SEGMENT_IDS      => '3,7',
         ], $values->toRow());
         self::assertSame([3, 7], $values->segmentIds());
-        self::assertSame(['pr (es)'], $values->ruleLabels);
     }
 
     /**
@@ -126,19 +123,18 @@ final class RuleValuesTest extends TestCase
     }
 
     /**
-     * Changing one field leaves the others and the labels alone, and the original unchanged.
+     * Changing one field leaves the others alone, and the original unchanged.
      *
      * @return void
      */
     public function testWith(): void
     {
-        $values  = RuleValues::fromRow([RuleValues::FROM_NAME => 'Press'], ['pr']);
-        $newValues = $values->with(RuleValues::CATEGORY_ID, '3')->with(RuleValues::FROM_NAME, ' ');
+        $values    = RuleValues::fromRow([RuleValues::FROM_NAME => 'Press']);
+        $newValues =$values->with(RuleValues::CATEGORY_ID, '3')->with(RuleValues::FROM_NAME, ' ');
 
         self::assertSame('Press', $values->value(RuleValues::FROM_NAME));
         self::assertNull($values->value(RuleValues::CATEGORY_ID));
         self::assertNull($newValues->value(RuleValues::FROM_NAME));
         self::assertSame(3, $newValues->value(RuleValues::CATEGORY_ID));
-        self::assertSame(['pr'], $newValues->ruleLabels);
     }
 }

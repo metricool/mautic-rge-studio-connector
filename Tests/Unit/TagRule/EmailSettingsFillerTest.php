@@ -20,7 +20,7 @@ use PHPUnit\Framework\TestCase;
 final class EmailSettingsFillerTest extends TestCase
 {
     /**
-     * The language is set, the rules for the design are written against what they wrote before, and the labels stay.
+     * The language is set, and the rules for the design are written against what they wrote before.
      *
      * @return void
      */
@@ -36,12 +36,11 @@ final class EmailSettingsFillerTest extends TestCase
             ->willReturn(RuleValues::fromRow([RuleValues::FROM_NAME => 'Press']));
         $problems = [];
 
-        $keptValues = $this->filler('es', RuleValues::fromRow([RuleValues::FROM_NAME => 'Press'], ['pr']), $writer, $store)->fill($email, $this->export(), $problems);
+        $keptValues = $this->filler('es', RuleValues::fromRow([RuleValues::FROM_NAME => 'Press']), $writer, $store)->fill($email, $this->export(), $problems);
 
         self::assertSame('es', $email->getLanguage());
         self::assertNotNull($keptValues);
         self::assertSame('Press', $keptValues->value(RuleValues::FROM_NAME));
-        self::assertSame(['pr'], $keptValues->ruleLabels);
         self::assertSame([], $problems);
     }
 

@@ -138,7 +138,7 @@ final class WebhookControllerTest extends MauticMysqlTestCase
         self::assertNull($email->getPreheaderText());
         self::assertStringNotContainsString('media.beefree.cloud', (string) $email->getCustomHtml());
         self::assertStringContainsString('/media/images/rge-studio/'.hash('sha256', self::PNG).'.png', (string) $email->getCustomHtml());
-        self::assertStringContainsString('Preheader: Twenty percent off', (string) $email->getDescription());
+        self::assertNull($email->getDescription());
         self::assertNotNull($email->getCreatedBy());
     }
 
@@ -285,7 +285,6 @@ final class WebhookControllerTest extends MauticMysqlTestCase
         self::assertSame('es', $email->getLanguage());
         self::assertSame('Equipo de prensa', $email->getFromName());
         self::assertSame('prensa@example.com', $email->getReplyToAddress());
-        self::assertStringContainsString('Tag rules applied: press.', (string) $email->getDescription());
     }
 
     /**

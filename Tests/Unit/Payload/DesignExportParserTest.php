@@ -38,7 +38,6 @@ final class DesignExportParserTest extends TestCase
         self::assertSame('1234567', $export->designId);
         self::assertSame('Spring offer', $export->name);
         self::assertSame('Our spring offer', $export->subject);
-        self::assertSame('Twenty percent off', $export->preheader);
         self::assertSame('in_review', $export->status);
         self::assertSame(['mautic-campaign', 'spring'], $export->tags);
         self::assertTrue($export->isEmail());
@@ -46,24 +45,22 @@ final class DesignExportParserTest extends TestCase
     }
 
     /**
-     * The page title and meta description stand in for a missing subject and preheader.
+     * The page title stands in for a missing subject.
      *
      * @return void
      */
-    public function testFallsBackToTitleAndMetaDescription(): void
+    public function testFallsBackToTheTitle(): void
     {
         $body = (string) json_encode([
-            'html'             => '<p>Hi</p>',
-            'title'            => 'Title as subject',
-            'meta_description' => 'Description as preheader',
-            'edit_url'         => 'https://example.com/app/1/2/3/42/edit/message',
+            'html'     => '<p>Hi</p>',
+            'title'    => 'Title as subject',
+            'edit_url' => 'https://example.com/app/1/2/3/42/edit/message',
         ]);
 
         $export = (new DesignExportParser())->parse($body);
 
         self::assertSame('42', $export->designId);
         self::assertSame('Title as subject', $export->subject);
-        self::assertSame('Description as preheader', $export->preheader);
         self::assertSame('email', $export->templateType);
     }
 
@@ -124,7 +121,6 @@ final class DesignExportParserTest extends TestCase
             'edit_url'      => 'https://example.com/app/1/2/3/42/edit/message',
             'name'          => ' Spring offer ',
             'subject'       => '  Our offer  ',
-            'preheader'     => '  Twenty percent off  ',
             'status'        => 5,
             'template_type' => 'EMAIL',
             'tags'          => ['spring', '', '  ', ['name' => 'named', 'label' => 'ignored'], ['label' => 'labelled'], ['other' => 'x'], null],
@@ -134,7 +130,6 @@ final class DesignExportParserTest extends TestCase
 
         self::assertSame('Spring offer', $export->name);
         self::assertSame('Our offer', $export->subject);
-        self::assertSame('Twenty percent off', $export->preheader);
         self::assertSame('5', $export->status);
         self::assertSame(['spring', 'named', 'labelled'], $export->tags);
         self::assertTrue($export->isEmail());
