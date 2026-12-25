@@ -8,6 +8,7 @@ use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\TableNotFoundException;
 use Doctrine\ORM\EntityManagerInterface;
+use Mautic\CoreBundle\Entity\AuditLog;
 use Mautic\EmailBundle\Entity\Email;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\EmailRuleSegment;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\EmailRuleValues;
@@ -184,9 +185,11 @@ class TagRuleStore
 
     /**
      * Whether the email was saved after the tag rules last wrote into it, read from the stored rows so that changes made
-     * to the email during an import do not count. True when the rules never wrote into it or a time is missing, since a
-     * change may then be by hand. An import saves the email before it stores what the rules wrote, so only a later save,
-     * such as an edit by hand, is after it.
+     * to the email during an import do not count. The later of the email's modified date and its newest save in Mautic's
+     * audit log decides, because on Mautic 7 an edit leaves the modified date as it was. True when the rules never wrote
+     * into it, a time is missing or the audit log no longer holds a save of it, since a change may then be by hand. An
+     * import saves the email before it stores what the rules wrote, so only a later save, such as an edit by hand, is
+     * after it.
      *
      * @param int $emailId Email id
      *
@@ -194,9 +197,12 @@ class TagRuleStore
      */
     public function isEmailSavedSinceRulesWrote(int $emailId): bool
     {
-        $isSavedSince = $this->connection()->fetchOne(
-            'SELECT e.date_modified IS NULL OR v.date_modified IS NULL OR e.date_modified > v.date_modified FROM '.$this->valuesTable().' v'
-            .' JOIN '.$this->entityManager->getClassMetadata(Email::class)->getTableName().' e ON e.id = v.email_id WHERE v.email_id = ?',
+        $emailsTable   = $this->entityManager->getClassMetadata(Email::class)->getTableName();
+        $auditLogTable = $this->entityManager->getClassMetadata(AuditLog::class)->getTableName();
+        $isSavedSince  = $this->connection()->fetchOne(
+            'SELECT GREATEST(e.date_modified, (SELECT MAX(a.date_added) FROM '.$auditLogTable.' a'
+            ." WHERE a.bundle = 'email' AND a.object = 'email' AND a.action IN ('create', 'update') AND a.object_id = e.id)) > v.date_modified"
+            .' FROM '.$this->valuesTable().' v JOIN '.$emailsTable.' e ON e.id = v.email_id WHERE v.email_id = ?',
             [$emailId]
         );
 
