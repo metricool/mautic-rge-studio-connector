@@ -17,6 +17,7 @@ use Mautic\EmailBundle\Model\EmailModel;
 use Mautic\FormBundle\Entity\Action;
 use Mautic\FormBundle\Entity\Form;
 use Mautic\LeadBundle\Entity\LeadList;
+use Mautic\LeadBundle\Model\ListModel;
 use Mautic\ProjectBundle\Entity\Project;
 use Mautic\ProjectBundle\Model\ProjectModel;
 use Mautic\UserBundle\Entity\User;
@@ -1084,7 +1085,7 @@ final class EmailImporterTest extends MauticMysqlTestCase
 
     /**
      * A category the rules wrote that is deleted later, which empties it without saving the email, is set again from
-     * the rules on the next export.
+     * the rules on the next export. The exports before that saved the email themselves, which is no edit by hand.
      *
      * @return void
      */
@@ -1095,21 +1096,23 @@ final class EmailImporterTest extends MauticMysqlTestCase
         $store = new TagRuleStore($this->em);
         $id    = $store->insertRule($this->rule('pr', '', null, null, null, $old->getId()), 'Admin User', new \DateTimeImmutable());
 
-        $first = $this->importer()->import($this->export(['tags' => ['pr']]), microtime(true));
-        self::assertSame($old->getId(), $this->email($first)->getCategory()?->getId());
+        $this->importer()->import($this->export(['tags' => ['pr']]), microtime(true));
+        $this->waitForTheNextSecond();
+        $second = $this->importer()->import($this->export(['tags' => ['pr'], 'subject' => 'Second']), microtime(true));
+        self::assertSame(ImportResult::UPDATED, $second->state);
+        self::assertSame($old->getId(), $this->email($second)->getCategory()?->getId());
         $this->deleteCategory($old);
         $this->pointRuleTo($store, $id, (int) $new->getId());
 
-        $second = $this->importer()->import($this->export(['tags' => ['pr'], 'subject' => 'Second']), microtime(true));
+        $third = $this->importer()->import($this->export(['tags' => ['pr'], 'subject' => 'Third']), microtime(true));
 
-        self::assertSame($new->getId(), $this->email($second)->getCategory()?->getId());
-        self::assertSame($new->getId(), $store->emailRuleValues((int) $second->emailId)->value(RuleValues::CATEGORY_ID));
+        self::assertSame($new->getId(), $this->email($third)->getCategory()?->getId());
+        self::assertSame($new->getId(), $store->emailRuleValues((int) $third->emailId)->value(RuleValues::CATEGORY_ID));
     }
 
     /**
-     * A category set by hand stays when the rules' category is deleted, and so does the empty category once it is
-     * cleared by hand, since both are saves after the rules wrote into the email, also on the exports after that, which
-     * save the email themselves.
+     * A category set by hand in the email form stays when the rules' category is deleted, also on the exports after that,
+     * which save the email themselves.
      *
      * @return void
      */
@@ -1121,24 +1124,131 @@ final class EmailImporterTest extends MauticMysqlTestCase
         $store = new TagRuleStore($this->em);
         $id    = $store->insertRule($this->rule('pr', '', null, null, null, $old->getId()), 'Admin User', new \DateTimeImmutable());
 
-        $first = $this->importer()->import($this->export(['tags' => ['pr']]), microtime(true));
-        $this->setCategoryByHand((int) $first->emailId, (int) $hand->getId());
+        $first = $this->importer()->import($this->export(['tags' => ['pr', 'mautic-campaign']]), microtime(true));
+        $this->editInForm((int) $first->emailId, ['emailform[category]' => (string) $hand->getId()]);
         $this->deleteCategory($old);
         $this->pointRuleTo($store, $id, (int) $new->getId());
 
+        foreach (['Second', 'Third'] as $subject) {
+            $result = $this->importer()->import($this->export(['tags' => ['pr', 'mautic-campaign'], 'subject' => $subject]), microtime(true));
+
+            self::assertSame(ImportResult::UPDATED, $result->state);
+            self::assertSame($hand->getId(), $this->email($result)->getCategory()?->getId());
+            self::assertSame(RuleValues::DELETED_CATEGORY_ID, $store->emailRuleValues((int) $result->emailId)->value(RuleValues::CATEGORY_ID));
+        }
+    }
+
+    /**
+     * A category emptied by hand stays empty when it is deleted later, on every export after that.
+     *
+     * @dataProvider placesOfAnEdit
+     *
+     * @param bool $isThroughApi Whether the edit goes through Mautic's API instead of its email form
+     *
+     * @return void
+     */
+    #[DataProvider('placesOfAnEdit')]
+    public function testCategoryEmptiedByHandStaysEmptyWhenItIsDeleted(bool $isThroughApi): void
+    {
+        $old   = $this->category('Old');
+        $new   = $this->category('New');
+        $store = new TagRuleStore($this->em);
+        $id    = $store->insertRule($this->rule('pr', '', null, null, null, $old->getId()), 'Admin User', new \DateTimeImmutable());
+
+        $first = $this->importer()->import($this->export(['tags' => ['pr', 'mautic-campaign']]), microtime(true));
+        self::assertSame($old->getId(), $this->email($first)->getCategory()?->getId());
+        if ($isThroughApi) {
+            $this->editThroughApi('PUT', (int) $first->emailId, ['name' => 'Spring offer', 'subject' => 'Typed in Mautic', 'emailType' => 'template', 'customHtml' => self::WORKING, 'language' => 'en', 'publicPreview' => false]);
+        } else {
+            $this->editInForm((int) $first->emailId, ['emailform[category]' => '']);
+        }
+        self::assertNull($this->email($first)->getCategory());
+        $this->deleteCategory($old);
+        $this->pointRuleTo($store, $id, (int) $new->getId());
+
+        foreach (['Second', 'Third'] as $subject) {
+            $result = $this->importer()->import($this->export(['tags' => ['pr', 'mautic-campaign'], 'subject' => $subject]), microtime(true));
+
+            self::assertSame(ImportResult::UPDATED, $result->state);
+            self::assertNull($this->email($result)->getCategory());
+            self::assertSame(RuleValues::DELETED_CATEGORY_ID, $store->emailRuleValues((int) $result->emailId)->value(RuleValues::CATEGORY_ID));
+        }
+    }
+
+    /**
+     * A segment taken off the email by hand stays off when it is deleted later, on every export after that.
+     *
+     * @dataProvider placesOfAnEdit
+     *
+     * @param bool $isThroughApi Whether the edit goes through Mautic's API instead of its email form
+     *
+     * @return void
+     */
+    #[DataProvider('placesOfAnEdit')]
+    public function testSegmentRemovedByHandStaysRemovedWhenItIsDeleted(bool $isThroughApi): void
+    {
+        $kept    = $this->segment('Kept');
+        $removed = $this->segment('Removed');
+        $added   = $this->segment('Added');
+        $store   = new TagRuleStore($this->em);
+        $id      = $store->insertRule($this->rule('pr', '', null, null, null, null, [(int) $kept->getId(), (int) $removed->getId()]), 'Admin User', new \DateTimeImmutable());
+
+        $first = $this->importer()->import($this->export(['tags' => ['pr']]), microtime(true));
+        self::assertSame([$kept->getId(), $removed->getId()], $this->segmentIdsOf($this->email($first)));
+        if ($isThroughApi) {
+            $this->editThroughApi('PATCH', (int) $first->emailId, ['lists' => [(int) $kept->getId()]]);
+        } else {
+            $this->editInForm((int) $first->emailId, ['emailform[lists]' => [(int) $kept->getId()]]);
+        }
+        self::assertSame([$kept->getId()], $this->segmentIdsOf($this->email($first)));
+        $this->deleteSegment($removed);
+        $store->deleteRule($id);
+        $store->insertRule($this->rule('pr', '', null, null, null, null, [(int) $kept->getId(), (int) $added->getId()]), 'Admin User', new \DateTimeImmutable());
+
+        foreach (['Second', 'Third'] as $subject) {
+            $result = $this->importer()->import($this->export(['tags' => ['pr'], 'subject' => $subject]), microtime(true));
+
+            self::assertSame(ImportResult::UPDATED, $result->state);
+            self::assertSame([$kept->getId()], $this->segmentIdsOf($this->email($result)));
+        }
+    }
+
+    /**
+     * Places where a person can edit an email.
+     *
+     * @return iterable<string, array{bool}>
+     */
+    public static function placesOfAnEdit(): iterable
+    {
+        yield 'email form' => [false];
+        yield 'API' => [true];
+    }
+
+    /**
+     * A segment the rules wrote that is deleted later, which takes it off the email without saving it, is replaced by the
+     * segments the rules give now: neither the export that created the email nor the deletion is an edit by hand.
+     *
+     * @return void
+     */
+    public function testDeletedSegmentIsReplacedWhenNobodyEditedTheEmail(): void
+    {
+        $kept    = $this->segment('Kept');
+        $deleted = $this->segment('Deleted');
+        $added   = $this->segment('Added');
+        $store   = new TagRuleStore($this->em);
+        $id      = $store->insertRule($this->rule('pr', '', null, null, null, null, [(int) $kept->getId(), (int) $deleted->getId()]), 'Admin User', new \DateTimeImmutable());
+
+        $first = $this->importer()->import($this->export(['tags' => ['pr']]), microtime(true));
+        $this->waitForTheNextSecond();
+        $this->deleteSegment($deleted);
+        self::assertSame([$kept->getId()], $this->segmentIdsOf($this->email($first)));
+        $store->deleteRule($id);
+        $store->insertRule($this->rule('pr', '', null, null, null, null, [(int) $kept->getId(), (int) $added->getId()]), 'Admin User', new \DateTimeImmutable());
+
         $second = $this->importer()->import($this->export(['tags' => ['pr'], 'subject' => 'Second']), microtime(true));
-        self::assertSame($hand->getId(), $this->email($second)->getCategory()?->getId());
 
-        $this->setCategoryByHand((int) $first->emailId, null);
-        $third = $this->importer()->import($this->export(['tags' => ['pr'], 'subject' => 'Third']), microtime(true));
-
-        self::assertNull($this->email($third)->getCategory());
-
-        $fourth = $this->importer()->import($this->export(['tags' => ['pr'], 'subject' => 'Fourth']), microtime(true));
-
-        self::assertSame(ImportResult::UPDATED, $fourth->state);
-        self::assertNull($this->email($fourth)->getCategory());
-        self::assertSame(RuleValues::DELETED_CATEGORY_ID, $store->emailRuleValues((int) $fourth->emailId)->value(RuleValues::CATEGORY_ID));
+        self::assertSame(ImportResult::UPDATED, $second->state);
+        self::assertSame([$kept->getId(), $added->getId()], $this->segmentIdsOf($this->email($second)));
     }
 
     /**
@@ -1217,20 +1327,66 @@ final class EmailImporterTest extends MauticMysqlTestCase
     }
 
     /**
-     * Change an email's category as an edit by hand does, saved an hour later than now so it is after the last export.
+     * Delete a segment with Mautic's own model, which takes it off its emails without saving them.
      *
-     * @param int      $emailId    Email id
-     * @param int|null $categoryId Category id, null for none
+     * @param LeadList $segment Segment to delete
      *
      * @return void
      */
-    private function setCategoryByHand(int $emailId, ?int $categoryId): void
+    private function deleteSegment(LeadList $segment): void
     {
-        $this->em->getConnection()->executeStatement(
-            'UPDATE '.$this->em->getClassMetadata(Email::class)->getTableName().' SET category_id = ?, date_modified = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR) WHERE id = ?',
-            [$categoryId, $emailId]
-        );
         $this->em->clear();
+        $storedSegment = $this->em->find(LeadList::class, $segment->getId());
+        self::assertInstanceOf(LeadList::class, $storedSegment);
+        static::getContainer()->get(ListModel::class)->deleteEntity($storedSegment);
+        $this->em->clear();
+    }
+
+    /**
+     * Change an email in Mautic's email form and save it, as a person does, in a later second than the last export.
+     *
+     * @param int                             $emailId     Email id
+     * @param array<string, string|list<int>> $fieldValues Values by form field name
+     *
+     * @return void
+     */
+    private function editInForm(int $emailId, array $fieldValues): void
+    {
+        $this->waitForTheNextSecond();
+        $this->em->clear();
+        $this->client->request('GET', '/s/emails/edit/'.$emailId);
+        $this->client->submitForm('Save & Close', $fieldValues);
+        self::assertResponseIsSuccessful();
+    }
+
+    /**
+     * Change an email through Mautic's API, in a later second than the last export.
+     *
+     * @param string               $method      PATCH for some fields, PUT for the whole email
+     * @param int                  $emailId     Email id
+     * @param array<string, mixed> $fieldValues Values by API field name
+     *
+     * @return void
+     */
+    private function editThroughApi(string $method, int $emailId, array $fieldValues): void
+    {
+        $this->waitForTheNextSecond();
+        $this->em->clear();
+        $this->client->request($method, '/api/emails/'.$emailId.'/edit', $fieldValues, [], $this->clientServer);
+        self::assertResponseIsSuccessful();
+    }
+
+    /**
+     * Wait for a later second, since Mautic keeps its dates in whole seconds.
+     *
+     * @return void
+     */
+    private function waitForTheNextSecond(): void
+    {
+        $second = time();
+        while (time() === $second) {
+            usleep(10000);
+        }
     }
 
     /**

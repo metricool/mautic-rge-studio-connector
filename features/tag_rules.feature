@@ -101,6 +101,38 @@ Feature: Tag rules fill the email settings
     And RGE Studio sends the design with the secret "current-secret"
     Then the email segments are "Typed in Mautic"
 
+  Scenario: A category emptied by hand stays empty when it is deleted later
+    Given the email category "News" exists
+    And a tag rule for "pr" in any language gives the category "Press"
+    And RGE Studio sent the design with the tags "pr" and "mautic-campaign" and the secret "current-secret"
+    And someone emptied the email category in Mautic
+    And someone deleted the category "Press" in Mautic
+    And the tag rule for "pr" now gives the category "News"
+    When the design subject changes to "New subject"
+    And RGE Studio sends the design with the secret "current-secret"
+    Then the email has no category
+
+  Scenario: A segment removed by hand stays removed when it is deleted later
+    Given the segments "Affiliates DE", "Affiliates AT" and "Affiliates CH" exist
+    And a tag rule for "affiliates" in any language gives the segments "Affiliates DE" and "Affiliates AT"
+    And RGE Studio sent the design with the tag "affiliates" and the secret "current-secret"
+    And someone changed the email segments to "Affiliates DE" in Mautic
+    And someone deleted the segment "Affiliates AT" in Mautic
+    And the tag rule for "affiliates" now gives the segments "Affiliates DE" and "Affiliates CH"
+    When the design subject changes to "New subject"
+    And RGE Studio sends the design with the secret "current-secret"
+    Then the email segments are "Affiliates DE"
+
+  Scenario: A deleted segment is replaced in an email nobody edited
+    Given the segments "Affiliates DE" and "Affiliates CH" exist
+    And a tag rule for "affiliates" in any language gives the segment "Affiliates DE"
+    And RGE Studio sent the design with the tag "affiliates" and the secret "current-secret"
+    And someone deleted the segment "Affiliates DE" in Mautic
+    And the tag rule for "affiliates" now gives the segment "Affiliates CH"
+    When the design subject changes to "New subject"
+    And RGE Studio sends the design with the secret "current-secret"
+    Then the email segments are "Affiliates CH"
+
   Scenario: Two tags that give different segments leave them empty and flag the email
     Given the segments "Affiliates DE" and "Partners DE" exist
     And a tag rule for "affiliates" in any language gives the segment "Affiliates DE"

@@ -7,7 +7,9 @@ namespace MauticPlugin\RgeStudioConnectorBundle\Tests\Functional\TagRule;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Mapping\ClassMetadata;
+use Mautic\CoreBundle\Entity\AuditLog;
 use Mautic\CoreBundle\Test\MauticMysqlTestCase;
+use Mautic\EmailBundle\Entity\Email;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\EmailRuleSegment;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\EmailRuleValues;
 use MauticPlugin\RgeStudioConnectorBundle\Entity\TagRule;
@@ -211,6 +213,55 @@ final class TagRuleStoreTest extends MauticMysqlTestCase
     }
 
     /**
+     * An email counts as saved since the rules wrote into it when its modified date or its newest save in the audit log
+     * is later, and also when one of the two is missing. The rules wrote at 10:00:05.
+     *
+     * @dataProvider savesOfAnEmail
+     *
+     * @param string|null                       $modifiedAt   Modified date of the email, null for none
+     * @param list<array{string, string, bool}> $auditEntries Action, date and whether it is this email's, by entry
+     * @param bool                              $isSavedSince Whether the email counts as saved since
+     *
+     * @return void
+     */
+    #[DataProvider('savesOfAnEmail')]
+    public function testEmailSavedSinceTheRulesWrote(?string $modifiedAt, array $auditEntries, bool $isSavedSince): void
+    {
+        $store   = $this->store();
+        $emailId = $this->emailModifiedAt($modifiedAt);
+        foreach ($auditEntries as [$action, $addedAt, $isThisEmail]) {
+            $this->saveAuditEntry($isThisEmail ? $emailId : $emailId + 1, $action, $addedAt);
+        }
+        self::assertTrue($store->isEmailSavedSinceRulesWrote($emailId));
+
+        $store->saveEmailRuleValues($emailId, RuleValues::none(), new \DateTimeImmutable('2026-12-25 11:00:05', new \DateTimeZone('Europe/Madrid')));
+
+        self::assertSame($isSavedSince, $store->isEmailSavedSinceRulesWrote($emailId));
+
+        $this->em->getConnection()->executeStatement('UPDATE '.$this->em->getClassMetadata(EmailRuleValues::class)->getTableName().' SET date_modified = NULL');
+
+        self::assertTrue($store->isEmailSavedSinceRulesWrote($emailId));
+    }
+
+    /**
+     * Saves of an email around the moment the rules wrote into it.
+     *
+     * @return iterable<string, array{string|null, list<array{string, string, bool}>, bool}>
+     */
+    public static function savesOfAnEmail(): iterable
+    {
+        yield 'created by the export' => ['2026-12-25 10:00:05', [['create', '2026-12-25 10:00:05', true]], false];
+        yield 'updated by the export' => ['2026-12-25 10:00:04', [['create', '2026-12-25 09:00:00', true], ['update', '2026-12-25 10:00:04', true]], false];
+        yield 'edited since' => ['2026-12-25 10:00:05', [['create', '2026-12-25 10:00:05', true], ['update', '2026-12-25 10:00:06', true]], true];
+        yield 'edited since and downloaded' => ['2026-12-25 10:00:05', [['update', '2026-12-25 10:00:06', true], ['export', '2026-12-25 10:00:07', true]], true];
+        yield 'modified date moved since' => ['2026-12-25 10:00:06', [['create', '2026-12-25 10:00:05', true]], true];
+        yield 'downloaded since' => ['2026-12-25 10:00:05', [['create', '2026-12-25 10:00:05', true], ['export', '2026-12-25 10:00:06', true]], false];
+        yield 'another email edited since' => ['2026-12-25 10:00:05', [['create', '2026-12-25 10:00:05', true], ['update', '2026-12-25 10:00:06', false]], false];
+        yield 'audit log emptied since' => ['2026-12-25 10:00:05', [], true];
+        yield 'no modified date' => [null, [['create', '2026-12-25 10:00:05', true]], true];
+    }
+
+    /**
      * A rule's segments are saved with it, replaced on update, read back with every way of reading rules, and deleted
      * with it, while the segments of other rules stay.
      *
@@ -297,6 +348,52 @@ final class TagRuleStoreTest extends MauticMysqlTestCase
         yield 'written values' => [EmailRuleValues::class];
         yield 'rule segments' => [TagRuleSegment::class];
         yield 'written segments' => [EmailRuleSegment::class];
+    }
+
+    /**
+     * Save an email with the given modified date and return its id.
+     *
+     * @param string|null $modifiedAt Modified date in UTC, null for none
+     *
+     * @return int
+     */
+    private function emailModifiedAt(?string $modifiedAt): int
+    {
+        $email = new Email();
+        $email->setName('Spring offer');
+        $email->setEmailType('template');
+        if (null !== $modifiedAt) {
+            $email->setDateModified(new \DateTime($modifiedAt, new \DateTimeZone('UTC')));
+        }
+        $this->em->persist($email);
+        $this->em->flush();
+
+        return (int) $email->getId();
+    }
+
+    /**
+     * Save an entry of an email in Mautic's audit log.
+     *
+     * @param int    $emailId Email id
+     * @param string $action  What was done to the email
+     * @param string $addedAt When, in UTC
+     *
+     * @return void
+     */
+    private function saveAuditEntry(int $emailId, string $action, string $addedAt): void
+    {
+        $entry = new AuditLog();
+        $entry->setUserId(1);
+        $entry->setUserName('Admin User');
+        $entry->setBundle('email');
+        $entry->setObject('email');
+        $entry->setObjectId($emailId);
+        $entry->setAction($action);
+        $entry->setDetails([]);
+        $entry->setDateAdded(new \DateTime($addedAt, new \DateTimeZone('UTC')));
+        $entry->setIpAddress('127.0.0.1');
+        $this->em->persist($entry);
+        $this->em->flush();
     }
 
     /**
