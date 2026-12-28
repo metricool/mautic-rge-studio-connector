@@ -1,0 +1,231 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MauticPlugin\RgeStudioConnectorBundle\Tests\Unit\Import;
+
+/**
+ * Stands in for a folder on a mounted S3 bucket. It takes no rename, no new permissions, no write to a file that
+ * exists and no removal of an open file, as Mountpoint for Amazon S3 does.
+ */
+final class MountedBucketWrapper
+{
+    public const PREFIX = 'mounted-bucket://';
+
+    /**
+     * Whether only the first byte of a write arrives, while the writer is told that all of it did.
+     */
+    public static bool $isWriteCut = false;
+
+    /**
+     * Whether a write ends with a PHP error after its first byte.
+     */
+    public static bool $isWriteRejected = false;
+
+    /**
+     * @var resource|null
+     */
+    public $context;
+
+    /**
+     * @var array<string, true>
+     */
+    private static array $openPaths = [];
+
+    /**
+     * @var resource|null
+     */
+    private $handle;
+
+    private string $path = '';
+
+    /**
+     * Let PHP open paths that start with the prefix.
+     *
+     * @return void
+     */
+    public static function start(): void
+    {
+        self::$isWriteCut      = false;
+        self::$isWriteRejected = false;
+        self::$openPaths       = [];
+        stream_wrapper_register(rtrim(self::PREFIX, ':/'), self::class);
+    }
+
+    /**
+     * Remove the prefix from PHP again.
+     *
+     * @return void
+     */
+    public static function stop(): void
+    {
+        stream_wrapper_unregister(rtrim(self::PREFIX, ':/'));
+    }
+
+    /**
+     * Open a file to read it, or a new file to write it.
+     *
+     * @param string $path Path with the prefix
+     * @param string $mode Mode of fopen
+     *
+     * @return bool
+     */
+    public function stream_open(string $path, string $mode): bool
+    {
+        $this->path = self::realPath($path);
+        if ('rb' !== $mode && ('xb' !== $mode || file_exists($this->path))) {
+            return false;
+        }
+
+        $this->handle                 = fopen($this->path, $mode) ?: null;
+        self::$openPaths[$this->path] = true;
+
+        return null !== $this->handle;
+    }
+
+    /**
+     * Read from the open file.
+     *
+     * @param int<1, max> $length Most bytes to read
+     *
+     * @return string
+     */
+    public function stream_read(int $length): string
+    {
+        return null === $this->handle ? '' : (string) fread($this->handle, $length);
+    }
+
+    /**
+     * Write to the open file.
+     *
+     * @param string $content Bytes to write
+     *
+     * @return int
+     */
+    public function stream_write(string $content): int
+    {
+        if (null === $this->handle) {
+            return 0;
+        }
+
+        if (!self::$isWriteCut && !self::$isWriteRejected) {
+            return (int) fwrite($this->handle, $content);
+        }
+
+        fwrite($this->handle, $content, 1);
+        if (self::$isWriteRejected) {
+            trigger_error('fwrite(): Input/output error', E_USER_WARNING);
+        }
+
+        return strlen($content);
+    }
+
+    /**
+     * Tell whether the open file is read to its end.
+     *
+     * @return bool
+     */
+    public function stream_eof(): bool
+    {
+        return null === $this->handle || feof($this->handle);
+    }
+
+    /**
+     * Give the details of the open file.
+     *
+     * @return array<int|string, int>|false
+     */
+    public function stream_stat(): array|false
+    {
+        return null === $this->handle ? false : fstat($this->handle);
+    }
+
+    /**
+     * Close the open file.
+     *
+     * @return void
+     */
+    public function stream_close(): void
+    {
+        if (null !== $this->handle) {
+            fclose($this->handle);
+        }
+        unset(self::$openPaths[$this->path]);
+    }
+
+    /**
+     * Reject new permissions.
+     *
+     * @param string $path   Path with the prefix
+     * @param int    $option Detail to change
+     * @param mixed  $value  New value
+     *
+     * @return bool
+     */
+    public function stream_metadata(string $path, int $option, mixed $value): bool
+    {
+        trigger_error('chmod(): Operation not permitted', E_USER_WARNING);
+
+        return false;
+    }
+
+    /**
+     * Give the details of a file.
+     *
+     * @param string $path  Path with the prefix
+     * @param int    $flags Flags of the call
+     *
+     * @return array<int|string, int>|false
+     */
+    public function url_stat(string $path, int $flags): array|false
+    {
+        clearstatcache();
+
+        return file_exists(self::realPath($path)) ? stat(self::realPath($path)) : false;
+    }
+
+    /**
+     * Reject a rename.
+     *
+     * @param string $from Path with the prefix
+     * @param string $to   New path with the prefix
+     *
+     * @return bool
+     */
+    public function rename(string $from, string $to): bool
+    {
+        trigger_error('rename('.$from.','.$to.'): Function not implemented', E_USER_WARNING);
+
+        return false;
+    }
+
+    /**
+     * Remove a file that is not open.
+     *
+     * @param string $path Path with the prefix
+     *
+     * @return bool
+     */
+    public function unlink(string $path): bool
+    {
+        if (isset(self::$openPaths[self::realPath($path)])) {
+            trigger_error('unlink('.$path.'): Operation not permitted', E_USER_WARNING);
+
+            return false;
+        }
+
+        return unlink(self::realPath($path));
+    }
+
+    /**
+     * Path on the disk of the test.
+     *
+     * @param string $path Path with the prefix
+     *
+     * @return string
+     */
+    private static function realPath(string $path): string
+    {
+        return substr($path, strlen(self::PREFIX));
+    }
+}

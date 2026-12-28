@@ -6,6 +6,7 @@ namespace MauticPlugin\RgeStudioConnectorBundle\Tests\Unit\Import;
 
 use MauticPlugin\RgeStudioConnectorBundle\Import\ImageFiles;
 use MauticPlugin\RgeStudioConnectorBundle\Tests\Unit\SpyLogger;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class ImageFilesTest extends TestCase
@@ -104,7 +105,138 @@ final class ImageFilesTest extends TestCase
         self::assertFalse($this->files->move($this->directory.'/c', $this->directory.'/taken'));
 
         self::assertFileExists($this->directory.'/c');
-        $this->assertLogged('an image could not be saved in the media folder.', ['from' => $this->directory.'/c', 'to' => $this->directory.'/taken'], 'rename(');
+        $this->assertLogged('an image could not be saved in the media folder.', ['from' => $this->directory.'/c', 'to' => $this->directory.'/taken'], 'fopen(', 'rename(');
+    }
+
+    /**
+     * A disk that takes a rename gets no copy, so the file stays the same one.
+     *
+     * @return void
+     */
+    public function testMoveRenamesWhereTheDiskCan(): void
+    {
+        file_put_contents($this->directory.'/a', 'image');
+        $inode = fileinode($this->directory.'/a');
+
+        self::assertTrue($this->files->move($this->directory.'/a', $this->directory.'/b'));
+        self::assertSame($inode, fileinode($this->directory.'/b'));
+    }
+
+    /**
+     * A folder reached through a link counts as the same folder, so its files are renamed too.
+     *
+     * @return void
+     */
+    public function testMoveRenamesThroughALink(): void
+    {
+        mkdir($this->directory.'/images');
+        symlink($this->directory.'/images', $this->directory.'/link');
+        file_put_contents($this->directory.'/images/a', 'image');
+        $inode = fileinode($this->directory.'/images/a');
+
+        self::assertTrue($this->files->move($this->directory.'/images/a', $this->directory.'/link/b'));
+        self::assertSame($inode, fileinode($this->directory.'/images/b'));
+        unlink($this->directory.'/link');
+    }
+
+    /**
+     * A file in another folder is copied and removed, because PHP's own rename between disks warns on a mounted bucket.
+     *
+     * @return void
+     */
+    public function testMoveCopiesFromAnotherFolder(): void
+    {
+        mkdir($this->directory.'/temporary');
+        file_put_contents($this->directory.'/temporary/a', 'image');
+        $inode = fileinode($this->directory.'/temporary/a');
+
+        self::assertTrue($this->files->move($this->directory.'/temporary/a', $this->directory.'/b'));
+
+        self::assertSame('image', file_get_contents($this->directory.'/b'));
+        self::assertNotSame($inode, fileinode($this->directory.'/b'));
+        self::assertFileDoesNotExist($this->directory.'/temporary/a');
+        self::assertSame([], $this->logger->records);
+    }
+
+    /**
+     * A file in another folder that cannot be copied stays, and only the copy's error is logged.
+     *
+     * @return void
+     */
+    public function testMoveFromAnotherFolderLogsAFailedCopy(): void
+    {
+        mkdir($this->directory.'/temporary');
+        mkdir($this->directory.'/taken');
+        file_put_contents($this->directory.'/temporary/a', 'image');
+
+        self::assertFalse($this->files->move($this->directory.'/temporary/a', $this->directory.'/taken'));
+
+        self::assertFileExists($this->directory.'/temporary/a');
+        $this->assertLogged('an image could not be saved in the media folder.', ['from' => $this->directory.'/temporary/a', 'to' => $this->directory.'/taken'], 'fopen(');
+    }
+
+    /**
+     * On a mounted bucket the image is copied to its final name and the first file is removed, with nothing logged.
+     *
+     * @return void
+     */
+    public function testMoveCopiesOnAMountedBucket(): void
+    {
+        file_put_contents($this->directory.'/a', 'image');
+
+        self::assertTrue($this->moveOnMountedBucket());
+
+        self::assertSame(['b' => 'image'], $this->contents());
+        self::assertSame([], $this->logger->records);
+    }
+
+    /**
+     * On a mounted bucket an image that got the final name in the meantime stays, and the first file is removed.
+     *
+     * @return void
+     */
+    public function testMoveKeepsAnImageSavedInTheMeantime(): void
+    {
+        file_put_contents($this->directory.'/a', 'image');
+        file_put_contents($this->directory.'/b', 'saved');
+
+        self::assertTrue($this->moveOnMountedBucket());
+
+        self::assertSame(['b' => 'saved'], $this->contents());
+        self::assertSame([], $this->logger->records);
+    }
+
+    /**
+     * A copy that is not whole is removed and logged with both errors, and the first file stays.
+     *
+     * @param bool             $isWriteRejected Whether the write ends with a PHP error, or loses bytes without one
+     * @param non-empty-string $copyError       Start of the copy's error
+     *
+     * @return void
+     *
+     * @dataProvider brokenWrites
+     */
+    #[DataProvider('brokenWrites')]
+    public function testMoveRemovesACopyThatIsNotWhole(bool $isWriteRejected, string $copyError): void
+    {
+        file_put_contents($this->directory.'/a', 'image');
+
+        self::assertFalse($this->moveOnMountedBucket(!$isWriteRejected, $isWriteRejected));
+
+        self::assertSame(['a' => 'image'], $this->contents());
+        $folder = MountedBucketWrapper::PREFIX.$this->directory;
+        $this->assertLogged('an image could not be saved in the media folder.', ['from' => $folder.'/a', 'to' => $folder.'/b'], $copyError, 'rename(');
+    }
+
+    /**
+     * Ways a write can break.
+     *
+     * @return iterable<string, array{bool, non-empty-string}>
+     */
+    public static function brokenWrites(): iterable
+    {
+        yield 'with a PHP error' => [true, 'fwrite(): Input/output error'];
+        yield 'without a PHP error' => [false, 'The operation failed without a PHP error.'];
     }
 
     /**
@@ -125,6 +257,31 @@ final class ImageFilesTest extends TestCase
         $this->files->makeReadable($this->directory.'/missing');
 
         $this->assertLogged('a saved image could not be made readable.', ['path' => $this->directory.'/missing'], 'chmod(): ');
+    }
+
+    /**
+     * A mounted bucket keeps its own permissions, which is logged only for an image that the group cannot read.
+     *
+     * @return void
+     */
+    public function testMakeReadableAcceptsThePermissionsOfAMountedBucket(): void
+    {
+        touch($this->directory.'/a');
+        $path = MountedBucketWrapper::PREFIX.$this->directory.'/a';
+
+        MountedBucketWrapper::start();
+        try {
+            chmod($this->directory.'/a', 0640);
+            $this->files->makeReadable($path);
+            self::assertSame([], $this->logger->records);
+
+            chmod($this->directory.'/a', 0600);
+            $this->files->makeReadable($path);
+        } finally {
+            MountedBucketWrapper::stop();
+        }
+
+        $this->assertLogged('a saved image could not be made readable.', ['path' => $path], 'chmod(): ');
     }
 
     /**
@@ -151,23 +308,69 @@ final class ImageFilesTest extends TestCase
     }
 
     /**
+     * Move the file a to the name b while the test's folder acts as a mounted bucket.
+     *
+     * @param bool $isWriteCut      Whether only the first byte of a write arrives
+     * @param bool $isWriteRejected Whether a write ends with a PHP error
+     *
+     * @return bool
+     */
+    private function moveOnMountedBucket(bool $isWriteCut = false, bool $isWriteRejected = false): bool
+    {
+        $folder = MountedBucketWrapper::PREFIX.$this->directory;
+
+        MountedBucketWrapper::start();
+        MountedBucketWrapper::$isWriteCut      = $isWriteCut;
+        MountedBucketWrapper::$isWriteRejected = $isWriteRejected;
+        try {
+            return $this->files->move($folder.'/a', $folder.'/b');
+        } finally {
+            MountedBucketWrapper::stop();
+        }
+    }
+
+    /**
+     * Content of every file in the test's folder, by name.
+     *
+     * @return array<string, string>
+     */
+    private function contents(): array
+    {
+        $contents = [];
+        foreach (glob($this->directory.'/*') ?: [] as $path) {
+            $contents[basename($path)] = (string) file_get_contents($path);
+        }
+
+        return $contents;
+    }
+
+    /**
      * The logger holds exactly one warning with this message, this context and a PHP error.
      *
-     * @param string               $failure     End of the log message
-     * @param array<string, mixed> $context     Log context without the error
-     * @param non-empty-string     $errorPrefix Start of the PHP error
+     * @param string                $failure           End of the log message
+     * @param array<string, mixed>  $context           Log context without the errors
+     * @param non-empty-string      $errorPrefix       Start of the PHP error
+     * @param non-empty-string|null $renameErrorPrefix Start of the rename's error, when a copy was tried after it
      *
      * @return void
      */
-    private function assertLogged(string $failure, array $context, string $errorPrefix): void
+    private function assertLogged(string $failure, array $context, string $errorPrefix, ?string $renameErrorPrefix = null): void
     {
         self::assertCount(1, $this->logger->records);
-        $record = $this->logger->records[0];
-        $error  = $record['context']['error'] ?? null;
-        unset($record['context']['error']);
+        $record      = $this->logger->records[0];
+        $error       = $record['context']['error'] ?? null;
+        $renameError = $record['context']['rename_error'] ?? null;
+        unset($record['context']['error'], $record['context']['rename_error']);
 
         self::assertSame(['level' => 'warning', 'message' => 'RGE Studio connector: '.$failure, 'context' => $context], $record);
         self::assertIsString($error);
         self::assertStringStartsWith($errorPrefix, $error);
+        if (null === $renameErrorPrefix) {
+            self::assertNull($renameError);
+
+            return;
+        }
+        self::assertIsString($renameError);
+        self::assertStringStartsWith($renameErrorPrefix, $renameError);
     }
 }
