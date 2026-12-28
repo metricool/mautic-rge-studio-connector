@@ -404,7 +404,7 @@ class ImageImporter
     }
 
     /**
-     * Download images at the same time, each into the image folder.
+     * Download images at the same time, each into the temporary folder and from there into the image folder.
      *
      * @param list<string> $urls     Addresses to download
      * @param float        $deadline Unix time with microseconds when downloads must stop
@@ -414,7 +414,7 @@ class ImageImporter
     private function download(array $urls, float $deadline): array
     {
         $directory = $this->directory();
-        $batch     = new ImageDownloadBatch($directory, $this->settings->maxImageBytes(), $this->files);
+        $batch     = new ImageDownloadBatch($this->temporaryDirectory($directory), $this->settings->maxImageBytes(), $this->files);
         foreach ($urls as $url) {
             $this->start($batch, $url, $deadline);
         }
@@ -472,7 +472,7 @@ class ImageImporter
     /**
      * Keep a downloaded file when it is an image, named after its content.
      *
-     * @param string $temporary Temporary file in the image folder
+     * @param string $temporary Downloaded file, still under its temporary name
      * @param string $directory Image folder
      *
      * @return array{url?: string, error?: string}
@@ -543,6 +543,24 @@ class ImageImporter
     private function directory(): string
     {
         $directory = rtrim((string) $this->paths->getSystemPath('images', true), '/').'/'.$this->settings->imageFolder();
+        $this->files->createFolder($directory);
+
+        return $directory;
+    }
+
+    /**
+     * Folder that holds the downloads until they are whole, created when missing.
+     *
+     * @param string $imageDirectory Folder used when no temporary folder is set
+     *
+     * @return string
+     */
+    private function temporaryDirectory(string $imageDirectory): string
+    {
+        $directory = $this->settings->temporaryFolder();
+        if ('' === $directory) {
+            return $imageDirectory;
+        }
         $this->files->createFolder($directory);
 
         return $directory;

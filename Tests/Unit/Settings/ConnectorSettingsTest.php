@@ -123,7 +123,7 @@ final class ConnectorSettingsTest extends TestCase
      */
     public function testDefaults(): void
     {
-        $names    = ['secret_header', 'user_id', 'project', 'campaign_tag', 'segment_tag', 'marker_unsubscribe', 'marker_images', 'marker_other', 'image_folder', 'max_body_bytes', 'max_image_bytes', 'max_images', 'image_seconds', 'image_attempts', 'claim_seconds', 'wait_seconds'];
+        $names    = ['secret_header', 'user_id', 'project', 'campaign_tag', 'segment_tag', 'marker_unsubscribe', 'marker_images', 'marker_other', 'image_folder', 'temporary_folder', 'max_body_bytes', 'max_image_bytes', 'max_images', 'image_seconds', 'image_attempts', 'claim_seconds', 'wait_seconds'];
         $settings = $this->settings(array_fill_keys(array_map(static fn (string $name): string => 'rge_studio_connector_'.$name, $names), null));
 
         self::assertSame('X-Webhook-Secret', $settings->secretHeader());
@@ -136,6 +136,7 @@ final class ConnectorSettingsTest extends TestCase
         self::assertSame('[FIX EMAIL]', $settings->marker(ConnectorSettings::MARKER_OTHER));
         self::assertSame('[FIX EMAIL]', $settings->marker('unknown'));
         self::assertSame('rge-studio', $settings->imageFolder());
+        self::assertSame('', $settings->temporaryFolder());
         self::assertSame(10485760, $settings->maxBodyBytes());
         self::assertSame(5242880, $settings->maxImageBytes());
         self::assertSame(150, $settings->maxImages());
@@ -185,6 +186,16 @@ final class ConnectorSettingsTest extends TestCase
         yield 'slashes around' => ['/designs/', 'designs'];
         yield 'path' => ['good/../bad', 'rge-studio'];
         yield 'space' => ['bad folder', 'rge-studio'];
+    }
+
+    /**
+     * The temporary folder is read without the spaces around it and the slash at its end.
+     *
+     * @return void
+     */
+    public function testTemporaryFolder(): void
+    {
+        self::assertSame('/tmp/rge-studio', $this->settings(['rge_studio_connector_temporary_folder' => ' /tmp/rge-studio/ '])->temporaryFolder());
     }
 
     /**

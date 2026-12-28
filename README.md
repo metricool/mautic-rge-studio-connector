@@ -44,7 +44,7 @@ RGE Studio shows a success message only for 200 and does not retry, so the plugi
 - The plugin's tables, which the plugin creates when Mautic reloads its plugins after the plugin is added or updated. Until then the connection test answers 503.
 - A Mautic user for the imports. An inactive user with the fewest permissions is enough, since nobody logs in with it.
 - Marketing users need permission to view, edit, publish and delete other users' emails, or they will not see the imports in the email list. To manage the tag rules they need the role permission RGE Studio, Tag rules.
-- Every web server of the Mautic install must share the `media/images` folder.
+- Every web server of the Mautic install must share the `media/images` folder. It can be an S3 bucket mounted with Mountpoint for Amazon S3, which must allow deletes and writes over a file.
 - The webhook address must be reachable from RGE Studio's servers, with no bot challenge in front of it.
 
 ## Settings
@@ -67,6 +67,7 @@ Every other setting is a Mautic parameter, set in `config/local.php`.
 | `rge_studio_connector_marker_images` | `[FIX IMAGES]` | Name marker for an image not copied |
 | `rge_studio_connector_marker_other` | `[FIX EMAIL]` | Name marker for any other problem |
 | `rge_studio_connector_image_folder` | `rge-studio` | Folder under `media/images` for copied images |
+| `rge_studio_connector_temporary_folder` | empty (the image folder) | Folder that holds an image while it is downloaded. When `media/images` is a mounted S3 bucket, set a folder on the server's own disk, such as `/tmp/rge-studio`, because each step on the bucket takes time |
 | `rge_studio_connector_designer_hosts` | `media.beefree.cloud`, `d15k2d11r6t6rl.cloudfront.net`, `imgdist.com` | Image hosts whose addresses are copied wherever they appear, except inside a longer address such as a redirect link, and flagged if one stays |
 | `rge_studio_connector_language_regions` | `pt_BR` | Language codes that keep their region when a design's language has one. Any other region is dropped |
 | `rge_studio_connector_pasted_unsubscribe_paths` | `/email/unsubscribe/`, `/email/dnc/` | Paths that show a pasted unsubscribe address |
