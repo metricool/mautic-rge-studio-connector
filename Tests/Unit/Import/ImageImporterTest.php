@@ -418,6 +418,48 @@ final class ImageImporterTest extends TestCase
     }
 
     /**
+     * Without a temporary folder an image is downloaded into the image folder, and with one into that folder, which is
+     * created when missing.
+     *
+     * @return void
+     */
+    public function testImagesAreDownloadedIntoTheTemporaryFolder(): void
+    {
+        $images    = $this->root.'/media/images/rge-studio';
+        $temporary = $this->root.'/temporary/images';
+        mkdir($images.'/'.hash('sha256', self::PNG).'.png', 0777, true);
+
+        foreach ([[], ['rge_studio_connector_temporary_folder' => $temporary]] as $parameters) {
+            $this->importer(new MockHttpClient(new MockResponse(self::PNG)), $parameters)
+                ->import('<img src="https://cdn.example.org/a.png">', microtime(true) + 30);
+        }
+
+        $folders = array_map(static fn (array $record): string => is_string($record['context']['from'] ?? null) ? dirname($record['context']['from']) : '', $this->logger->records);
+        self::assertSame([$images, $temporary], $folders);
+        self::assertSame([], glob($images.'/.rge*') ?: []);
+        self::assertSame([], glob($temporary.'/.rge*') ?: []);
+    }
+
+    /**
+     * An image downloaded into a temporary folder ends in the image folder, readable by the web server.
+     *
+     * @return void
+     */
+    public function testImagesLeaveTheTemporaryFolder(): void
+    {
+        $temporary = $this->root.'/temporary';
+        $result    = $this->importer(new MockHttpClient(new MockResponse(self::PNG)), ['rge_studio_connector_temporary_folder' => $temporary])
+            ->import('<img src="https://cdn.example.org/a.png">', microtime(true) + 30);
+
+        $image = $this->root.'/media/images/rge-studio/'.hash('sha256', self::PNG).'.png';
+        self::assertSame(1, $result->copied);
+        self::assertSame(self::PNG, file_get_contents($image));
+        self::assertSame(0644, fileperms($image) & 0777);
+        self::assertSame([], glob($temporary.'/{,.}[!.]*', GLOB_BRACE) ?: []);
+        self::assertSame([], $this->logger->records);
+    }
+
+    /**
      * A file that is not an image is not kept and its address is emptied.
      *
      * @return void
@@ -451,6 +493,28 @@ final class ImageImporterTest extends TestCase
         self::assertSame([], $result->failures);
         self::assertSame('<img src="https://mautic.example.com/media/images/rge-studio/'.$name.'">', $result->html);
         self::assertSame([], glob($this->root.'/media/images/rge-studio/.rge*') ?: []);
+        self::assertSame([], $this->logger->records);
+    }
+
+    /**
+     * A half written image that a stopped import left in the media folder is replaced and can be read by the web server.
+     *
+     * @return void
+     */
+    public function testHalfWrittenImageIsReplaced(): void
+    {
+        $image = $this->root.'/media/images/rge-studio/'.hash('sha256', self::PNG).'.png';
+        mkdir(dirname($image));
+        file_put_contents($image, substr(self::PNG, 0, 20));
+        chmod($image, 0600);
+
+        $result = $this->importer(new MockHttpClient(new MockResponse(self::PNG)))
+            ->import('<img src="https://cdn.example.org/a.png">', microtime(true) + 30);
+        clearstatcache();
+
+        self::assertSame(1, $result->copied);
+        self::assertSame(self::PNG, file_get_contents($image));
+        self::assertSame(0644, fileperms($image) & 0777);
         self::assertSame([], $this->logger->records);
     }
 

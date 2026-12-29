@@ -404,7 +404,7 @@ class ImageImporter
     }
 
     /**
-     * Download images at the same time, each into the image folder.
+     * Download images at the same time, each into the temporary folder and from there into the image folder.
      *
      * @param list<string> $urls     Addresses to download
      * @param float        $deadline Unix time with microseconds when downloads must stop
@@ -414,7 +414,7 @@ class ImageImporter
     private function download(array $urls, float $deadline): array
     {
         $directory = $this->directory();
-        $batch     = new ImageDownloadBatch($directory, $this->settings->maxImageBytes(), $this->files);
+        $batch     = new ImageDownloadBatch($this->temporaryDirectory($directory), $this->settings->maxImageBytes(), $this->files);
         foreach ($urls as $url) {
             $this->start($batch, $url, $deadline);
         }
@@ -431,7 +431,7 @@ class ImageImporter
 
         $outcomes = [];
         foreach ($batch->outcomes() as $url => $outcome) {
-            $outcomes[$url] = isset($outcome['path']) ? $this->store($outcome['path'], $directory) : $outcome;
+            $outcomes[$url] = isset($outcome['path']) ? $this->store($outcome['path'], $directory, $deadline) : $outcome;
         }
 
         return $outcomes;
@@ -472,12 +472,13 @@ class ImageImporter
     /**
      * Keep a downloaded file when it is an image, named after its content.
      *
-     * @param string $temporary Temporary file in the image folder
+     * @param string $temporary Downloaded file, still under its temporary name
      * @param string $directory Image folder
+     * @param float  $deadline  Unix time with microseconds when waiting for another import must stop
      *
      * @return array{url?: string, error?: string}
      */
-    private function store(string $temporary, string $directory): array
+    private function store(string $temporary, string $directory, float $deadline): array
     {
         $extension = $this->extension($temporary);
         if (null === $extension) {
@@ -495,15 +496,12 @@ class ImageImporter
 
         $name   = $hash.'.'.$extension;
         $target = $directory.'/'.$name;
-        if (is_file($target)) {
-            $this->files->remove($temporary);
-        } elseif (!$this->files->move($temporary, $target)) {
+        if (!$this->files->move($temporary, $target, $deadline)) {
             $this->files->remove($temporary);
 
             return ['error' => 'The image could not be saved in the media folder.'];
-        } else {
-            $this->files->makeReadable($target);
         }
+        $this->files->makeReadable($target);
 
         return ['url' => $this->publicUrl($name)];
     }
@@ -543,6 +541,24 @@ class ImageImporter
     private function directory(): string
     {
         $directory = rtrim((string) $this->paths->getSystemPath('images', true), '/').'/'.$this->settings->imageFolder();
+        $this->files->createFolder($directory);
+
+        return $directory;
+    }
+
+    /**
+     * Folder that holds the downloads until they are whole, created when missing.
+     *
+     * @param string $imageDirectory Folder used when no temporary folder is set
+     *
+     * @return string
+     */
+    private function temporaryDirectory(string $imageDirectory): string
+    {
+        $directory = $this->settings->temporaryFolder();
+        if ('' === $directory) {
+            return $imageDirectory;
+        }
         $this->files->createFolder($directory);
 
         return $directory;

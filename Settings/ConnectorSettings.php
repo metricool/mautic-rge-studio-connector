@@ -131,6 +131,16 @@ class ConnectorSettings
     }
 
     /**
+     * Folder that holds an image while it is downloaded, empty for the image folder itself.
+     *
+     * @return string
+     */
+    public function temporaryFolder(): string
+    {
+        return rtrim(trim($this->string('rge_studio_connector_temporary_folder')), '/');
+    }
+
+    /**
      * Hosts of the designer's own image storage, which must never stay in a saved email.
      *
      * @return list<string>

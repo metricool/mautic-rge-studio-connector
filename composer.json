@@ -11,7 +11,8 @@
         "mautic/core-lib": "^5.2 || ^7.2",
         "symfony/css-selector": "^5.4 || ^7.0",
         "symfony/dom-crawler": "^5.4 || ^7.0",
-        "symfony/http-client": "^5.4 || ^7.0"
+        "symfony/http-client": "^5.4 || ^7.0",
+        "symfony/lock": "^5.4 || ^7.0"
     },
     "extra": {
         "install-directory-name": "RgeStudioConnectorBundle"
