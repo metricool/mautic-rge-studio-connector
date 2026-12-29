@@ -50,39 +50,55 @@ class UnsubscribeLinkChecker
     /**
      * Problems with the unsubscribe link, in plain words for the email's description.
      *
-     * @param string $html Email HTML as it will be stored
+     * An email that needs no link may have none, and no List-Unsubscribe header. A link in it that breaks, or that was
+     * pasted from a real email, is still a problem.
+     *
+     * @param string $html           Email HTML as it will be stored
+     * @param bool   $isLinkRequired Whether the email needs a working unsubscribe link
      *
      * @return list<string>
      */
-    public function check(string $html): array
+    public function check(string $html, bool $isLinkRequired = true): array
     {
-        return array_merge($this->linkProblems($html), $this->headerProblems($html), $this->tokenProblems($html), $this->pastedProblems($html));
+        return array_merge(
+            $isLinkRequired ? $this->missingLinkProblems($html) : [],
+            $this->brokenLinkProblems($html),
+            $isLinkRequired ? $this->headerProblems($html) : [],
+            $this->tokenProblems($html),
+            $this->pastedProblems($html)
+        );
     }
 
     /**
-     * Problems with where the unsubscribe link sits.
+     * Problem of an email without an unsubscribe link its readers can use.
      *
      * @param string $html Email HTML as it will be stored
      *
      * @return list<string>
      */
-    private function linkProblems(string $html): array
+    private function missingLinkProblems(string $html): array
     {
-        $problems = [];
-        $outside  = $this->scan($this->withoutComments($html));
-        $anywhere = $this->scan($html);
+        if ($this->scan($this->withoutComments($html))['working']) {
+            return [];
+        }
 
-        if (!$outside['working']) {
-            $problems[] = $anywhere['working']
+        return [
+            $this->scan($html)['working']
                 ? 'The unsubscribe link is only inside HTML comments, so most email apps never show it.'
-                : 'There is no working unsubscribe link. Use {unsubscribe_url} as the whole link address, or {unsubscribe_text} as text.';
-        }
+                : 'There is no working unsubscribe link. Use {unsubscribe_url} as the whole link address, or {unsubscribe_text} as text.',
+        ];
+    }
 
-        if ($anywhere['broken']) {
-            $problems[] = 'An unsubscribe token sits inside a longer address or inside an attribute, so that link breaks.';
-        }
-
-        return $problems;
+    /**
+     * Problem of an unsubscribe token in a place where its link breaks.
+     *
+     * @param string $html Email HTML as it will be stored
+     *
+     * @return list<string>
+     */
+    private function brokenLinkProblems(string $html): array
+    {
+        return $this->scan($html)['broken'] ? ['An unsubscribe token sits inside a longer address or inside an attribute, so that link breaks.'] : [];
     }
 
     /**
@@ -175,7 +191,8 @@ class UnsubscribeLinkChecker
      * A token works as the whole href of a link, an a or area element ({unsubscribe_url}), or as text shown in
      * the body ({unsubscribe_text}). It breaks inside a longer address, in the href of any other element, or
      * ({unsubscribe_text}) inside any attribute. The content of title, style and script elements is plain text,
-     * not tags, and no text in the head is shown.
+     * not tags, and no text in the head is shown. Only a token in lower case counts as working, but one in any case
+     * can break, because Mautic replaces tokens whatever their case.
      *
      * @param string $html HTML to scan
      *
@@ -213,17 +230,15 @@ class UnsubscribeLinkChecker
     {
         preg_match_all('/([^\s=\/>]+)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))/s', $tag, $attributes, PREG_SET_ORDER);
         foreach ($attributes as $attribute) {
-            $value = $this->attributeValue($attribute);
+            $value          = $this->attributeValue($attribute);
+            $lowerCaseValue = strtolower($value);
+            $isWholeAddress = $link && 'href' === strtolower($attribute[1]) && self::URL_TOKEN === trim($lowerCaseValue);
 
-            if (str_contains($value, self::URL_TOKEN)) {
-                if ($link && 'href' === strtolower($attribute[1]) && self::URL_TOKEN === trim($value)) {
-                    $found['working'] = true;
-                } else {
-                    $found['broken'] = true;
-                }
+            if ($isWholeAddress && str_contains($value, self::URL_TOKEN)) {
+                $found['working'] = true;
             }
 
-            if (str_contains($value, self::TEXT_TOKEN)) {
+            if (!$isWholeAddress && (str_contains($lowerCaseValue, self::URL_TOKEN) || str_contains($lowerCaseValue, self::TEXT_TOKEN))) {
                 $found['broken'] = true;
             }
         }

@@ -5,7 +5,7 @@ declare(strict_types=1);
 return [
     'name'        => 'RGE Studio Connector',
     'description' => 'Turns RGE Studio (formerly Beefree) Custom Connector exports into Mautic emails.',
-    'version'     => '1.2.0',
+    'version'     => '1.3.0',
     'author'      => 'Metricool',
     'routes'      => [
         'public' => [
@@ -56,6 +56,7 @@ return [
         'rge_studio_connector_project'                   => 'RGE Studio',
         'rge_studio_connector_campaign_tag'              => 'mautic-campaign',
         'rge_studio_connector_segment_tag'               => 'mautic-segment',
+        'rge_studio_connector_transactional_tag'         => 'transactional',
         'rge_studio_connector_accepted_statuses'         => [],
         'rge_studio_connector_marker_unsubscribe'        => '[FIX UNSUBSCRIBE]',
         'rge_studio_connector_marker_images'             => '[FIX IMAGES]',

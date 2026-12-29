@@ -102,17 +102,19 @@ final class ConnectorSettingsTest extends TestCase
     public function testTextSettings(): void
     {
         $settings = $this->settings([
-            'rge_studio_connector_secret_header' => 123,
-            'rge_studio_connector_project'       => '  Designs  ',
-            'rge_studio_connector_campaign_tag'  => ' For-Campaign ',
-            'rge_studio_connector_segment_tag'   => ' For-Segment ',
-            'unsubscribe_text'                   => "<a href='|URL|'>Leave</a>",
+            'rge_studio_connector_secret_header'     => 123,
+            'rge_studio_connector_project'           => '  Designs  ',
+            'rge_studio_connector_campaign_tag'      => ' For-Campaign ',
+            'rge_studio_connector_segment_tag'       => ' For-Segment ',
+            'rge_studio_connector_transactional_tag' => ' No-Link ',
+            'unsubscribe_text'                       => "<a href='|URL|'>Leave</a>",
         ]);
 
         self::assertSame('123', $settings->secretHeader());
         self::assertSame('Designs', $settings->projectName());
         self::assertSame('for-campaign', $settings->campaignTag());
         self::assertSame('for-segment', $settings->segmentTag());
+        self::assertSame('no-link', $settings->transactionalTag());
         self::assertSame("<a href='|URL|'>Leave</a>", $settings->unsubscribeTextSetting());
     }
 
@@ -123,7 +125,7 @@ final class ConnectorSettingsTest extends TestCase
      */
     public function testDefaults(): void
     {
-        $names    = ['secret_header', 'user_id', 'project', 'campaign_tag', 'segment_tag', 'marker_unsubscribe', 'marker_images', 'marker_other', 'image_folder', 'temporary_folder', 'max_body_bytes', 'max_image_bytes', 'max_images', 'image_seconds', 'image_attempts', 'claim_seconds', 'wait_seconds'];
+        $names    = ['secret_header', 'user_id', 'project', 'campaign_tag', 'segment_tag', 'transactional_tag', 'marker_unsubscribe', 'marker_images', 'marker_other', 'image_folder', 'temporary_folder', 'max_body_bytes', 'max_image_bytes', 'max_images', 'image_seconds', 'image_attempts', 'claim_seconds', 'wait_seconds'];
         $settings = $this->settings(array_fill_keys(array_map(static fn (string $name): string => 'rge_studio_connector_'.$name, $names), null));
 
         self::assertSame('X-Webhook-Secret', $settings->secretHeader());
@@ -131,6 +133,7 @@ final class ConnectorSettingsTest extends TestCase
         self::assertSame('RGE Studio', $settings->projectName());
         self::assertSame('mautic-campaign', $settings->campaignTag());
         self::assertSame('mautic-segment', $settings->segmentTag());
+        self::assertSame('transactional', $settings->transactionalTag());
         self::assertSame('[FIX UNSUBSCRIBE]', $settings->marker(ConnectorSettings::MARKER_UNSUBSCRIBE));
         self::assertSame('[FIX IMAGES]', $settings->marker(ConnectorSettings::MARKER_IMAGES));
         self::assertSame('[FIX EMAIL]', $settings->marker(ConnectorSettings::MARKER_OTHER));

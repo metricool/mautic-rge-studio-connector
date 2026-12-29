@@ -91,6 +91,16 @@ class ConnectorSettings
     }
 
     /**
+     * Design tag for an email that may be sent without an unsubscribe link.
+     *
+     * @return string
+     */
+    public function transactionalTag(): string
+    {
+        return $this->normaliseTag($this->string('rge_studio_connector_transactional_tag', 'transactional'));
+    }
+
+    /**
      * Design statuses that are imported, empty for every status.
      *
      * @return list<string>

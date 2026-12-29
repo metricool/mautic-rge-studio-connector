@@ -44,6 +44,7 @@ use MauticPlugin\RgeStudioConnectorBundle\Import\ImportResult;
 use MauticPlugin\RgeStudioConnectorBundle\Import\LinkChecker;
 use MauticPlugin\RgeStudioConnectorBundle\Import\MauticImportProject;
 use MauticPlugin\RgeStudioConnectorBundle\Import\NoImportProject;
+use MauticPlugin\RgeStudioConnectorBundle\Import\SendingWithoutLinkWriter;
 use MauticPlugin\RgeStudioConnectorBundle\Import\UnsubscribeLinkChecker;
 use MauticPlugin\RgeStudioConnectorBundle\Payload\DesignExport;
 use MauticPlugin\RgeStudioConnectorBundle\Payload\DesignExportParser;
@@ -63,6 +64,8 @@ final class EmailImporterTest extends MauticMysqlTestCase
 {
     private const PNG     = "\x89PNG\r\n\x1a\n\x00\x00\x00\x0DIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89";
     private const WORKING = '<p><a href="{unsubscribe_url}">Unsubscribe</a></p>';
+
+    private const SET_BY_TAG = ['allowSendingWithoutUnsubscribeLink' => true, 'allowSendingWithoutUnsubscribeLinkSetByTag' => true];
 
     /**
      * Every problem is flagged in the name and listed in the description under its marker.
@@ -394,6 +397,128 @@ final class EmailImporterTest extends MauticMysqlTestCase
         self::assertSame('template', $this->email($campaign)->getEmailType());
         self::assertSame('list', $this->email($segment)->getEmailType());
         self::assertSame(0, $segment->problems);
+    }
+
+    /**
+     * A design with the transactional tag needs no unsubscribe link, and its other problems are still flagged.
+     *
+     * @return void
+     */
+    public function testTransactionalDesignNeedsNoUnsubscribeLink(): void
+    {
+        $transactional = $this->importer()->import($this->export(['html' => '<p>Your password was changed</p>', 'tags' => ['Transactional', 'mautic-campaign']]), microtime(true));
+
+        $email = $this->email($transactional);
+        self::assertSame(ImportResult::CREATED, $transactional->state);
+        self::assertSame(0, $transactional->problems);
+        self::assertSame('Spring offer', $email->getName());
+        self::assertNull($email->getDescription());
+        self::assertSame('template', $email->getEmailType());
+
+        $flagged = $this->importer()->import($this->export([
+            'html'    => '<p>No link</p><a href="https://m.example.com/email/unsubscribe/abc">Old</a>',
+            'subject' => '',
+            'tags'    => ['transactional'],
+        ]), microtime(true));
+        self::assertSame('[FIX UNSUBSCRIBE] [FIX EMAIL] Spring offer', $this->email($flagged)->getName());
+        self::assertSame(2, $flagged->problems);
+    }
+
+    /**
+     * The import switches the email's setting on with the transactional tag and off without it, and leaves the email's
+     * other settings alone.
+     *
+     * @return void
+     */
+    public function testTransactionalTagSwitchesTheEmailSetting(): void
+    {
+        $this->skipWithoutEmailSettings();
+
+        $tagged = $this->importer()->import($this->export(['tags' => ['transactional']]), microtime(true));
+        self::assertSame(self::SET_BY_TAG, $this->email($tagged)->getSettings());
+
+        $this->changeSettings($tagged, ['color' => 'red', ...self::SET_BY_TAG]);
+        $untagged = $this->importer()->import($this->export(['html' => '<p>No link</p>']), microtime(true));
+
+        $email = $this->email($untagged);
+        self::assertSame(ImportResult::UPDATED, $untagged->state);
+        self::assertSame($tagged->emailId, $untagged->emailId);
+        self::assertSame(['color' => 'red'], $email->getSettings());
+        self::assertSame('[FIX UNSUBSCRIBE] Spring offer', $email->getName());
+    }
+
+    /**
+     * The setting switched off by hand in Mautic stays off on every later export, and the missing link is flagged again.
+     *
+     * @return void
+     */
+    public function testSettingSwitchedOffByHandStaysOff(): void
+    {
+        $this->skipWithoutEmailSettings();
+        $design = ['html' => '<p>No link</p>', 'tags' => ['transactional']];
+
+        $first = $this->importer()->import($this->export($design), microtime(true));
+        $this->changeSettings($first, ['allowSendingWithoutUnsubscribeLinkSetByTag' => true]);
+
+        foreach (['Second subject', 'Third subject'] as $subject) {
+            $result = $this->importer()->import($this->export([...$design, 'subject' => $subject]), microtime(true));
+            $email  = $this->email($result);
+            self::assertSame($first->emailId, $result->emailId);
+            self::assertArrayNotHasKey('allowSendingWithoutUnsubscribeLink', $email->getSettings());
+            self::assertSame('[FIX UNSUBSCRIBE] Spring offer', $email->getName());
+        }
+    }
+
+    /**
+     * The setting switched on by hand in Mautic stays on when a design without the tag is exported again, and the
+     * missing link is not flagged.
+     *
+     * @return void
+     */
+    public function testSettingSwitchedOnByHandStaysOn(): void
+    {
+        $this->skipWithoutEmailSettings();
+
+        $first = $this->importer()->import($this->export(['html' => '<p>No link</p>']), microtime(true));
+        self::assertSame('[FIX UNSUBSCRIBE] Spring offer', $this->email($first)->getName());
+        $this->changeSettings($first, ['allowSendingWithoutUnsubscribeLink' => true]);
+
+        $second = $this->importer()->import($this->export(['html' => '<p>No link</p>', 'subject' => 'New subject']), microtime(true));
+
+        $email = $this->email($second);
+        self::assertSame($first->emailId, $second->emailId);
+        self::assertSame(['allowSendingWithoutUnsubscribeLink' => true], $email->getSettings());
+        self::assertSame('Spring offer', $email->getName());
+        self::assertSame(0, $second->problems);
+    }
+
+    /**
+     * Skip a test that needs emails that keep settings of plugins.
+     *
+     * @return void
+     */
+    private function skipWithoutEmailSettings(): void
+    {
+        if (!SendingWithoutLinkWriter::mauticHasEmailSettings()) {
+            self::markTestSkipped('Emails of this Mautic keep no settings of plugins.');
+        }
+    }
+
+    /**
+     * Change the settings an imported email keeps for plugins, as a save in Mautic does.
+     *
+     * @param ImportResult         $result        Import result
+     * @param array<string, mixed> $emailSettings New settings
+     *
+     * @return void
+     */
+    private function changeSettings(ImportResult $result, array $emailSettings): void
+    {
+        $email = $this->email($result);
+        $email->setSettings($emailSettings);
+        $this->em->persist($email);
+        $this->em->flush();
+        $this->em->clear();
     }
 
     /**
@@ -916,6 +1041,7 @@ final class EmailImporterTest extends MauticMysqlTestCase
             new LinkChecker(),
             $this->em,
             $filler ?? $this->filler($settings),
+            new SendingWithoutLinkWriter($settings, SendingWithoutLinkWriter::mauticHasEmailSettings()),
         );
     }
 
