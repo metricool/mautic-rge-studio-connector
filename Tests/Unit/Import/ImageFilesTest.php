@@ -205,7 +205,7 @@ final class ImageFilesTest extends TestCase
 
     /**
      * A failed save does not end the renames in a folder that takes them, whether the image could not be copied or the
-     * folder could not be written.
+     * folder could not be written. The later saves need no lock, so they pass while another import keeps it.
      *
      * @return void
      */
@@ -217,14 +217,18 @@ final class ImageFilesTest extends TestCase
         self::assertFalse($this->files->move($this->directory.'/temporary/a', $this->directory.'/images/b', $this->deadline));
         self::assertCount(2, $this->logger->records);
 
+        $lockFile = $this->openLockFile();
+        self::assertTrue(flock($lockFile, LOCK_EX | LOCK_NB));
+        $this->deadline = microtime(true);
         mkdir($this->directory.'/images');
         self::assertTrue($this->files->move($this->directory.'/temporary/a', $this->directory.'/images/b', $this->deadline));
         file_put_contents($this->directory.'/temporary/a', 'image');
         self::assertTrue($this->files->move($this->directory.'/temporary/a', $this->directory.'/b', $this->deadline));
+        fclose($lockFile);
 
         self::assertSame(['b' => 'image'], $this->contents());
         self::assertSame('image', file_get_contents($this->directory.'/images/b'));
-        self::assertDirectoryDoesNotExist($this->directory.'/locks');
+        self::assertCount(1, glob($this->directory.'/locks/*') ?: []);
         self::assertCount(2, $this->logger->records);
     }
 
@@ -392,6 +396,34 @@ final class ImageFilesTest extends TestCase
         self::assertLessThan(3, $seconds);
         self::assertSame(['a' => 'other image', 'b' => 'image'], $this->contents());
         $this->assertLogged('an image could not be saved in the media folder.', ['from' => $folder.'/a', 'to' => $folder.'/b'], 'Another import kept the lock ', 'rename(');
+    }
+
+    /**
+     * In a folder that rejects every new file, nothing shows whether it takes a rename. An image that another import may
+     * still be writing counts as saved only once that import gives its lock back.
+     *
+     * @return void
+     */
+    public function testMoveNeedsALockInAFolderThatRejectsFiles(): void
+    {
+        $folder = MountedBucketWrapper::PREFIX.$this->directory;
+        file_put_contents($this->directory.'/a', 'image');
+        self::assertTrue($this->moveOnMountedBucket($folder.'/a'));
+        file_put_contents($this->directory.'/a', 'image');
+        $this->files = new ImageFiles($this->logger, $this->directory.'/locks');
+
+        $lockFile = $this->openLockFile();
+        self::assertTrue(flock($lockFile, LOCK_EX | LOCK_NB));
+        $this->deadline = microtime(true);
+        self::assertFalse($this->moveOnMountedBucket($folder.'/a', 'open'));
+        fclose($lockFile);
+
+        self::assertSame(['a' => 'image', 'b' => 'image'], $this->contents());
+        $this->assertLogged('an image could not be saved in the media folder.', ['from' => $folder.'/a', 'to' => $folder.'/b'], 'Another import kept the lock ');
+
+        self::assertTrue($this->moveOnMountedBucket($folder.'/a', 'open'));
+        self::assertSame(['b' => 'image'], $this->contents());
+        self::assertCount(1, $this->logger->records);
     }
 
     /**

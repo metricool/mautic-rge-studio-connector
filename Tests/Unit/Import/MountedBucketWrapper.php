@@ -13,8 +13,8 @@ final class MountedBucketWrapper
     public const PREFIX = 'mounted-bucket://';
 
     /**
-     * Step that loses all bytes of a written file but the first: silent, write, close, or null for none. A file of one
-     * byte has nothing to lose, so its steps never break.
+     * Step that fails while a file is written, or null for none. The step open rejects every file. The steps silent, write
+     * and close lose all bytes but the first, so they never break a file of one byte.
      */
     public static ?string $brokenStep = null;
 
@@ -85,6 +85,9 @@ final class MountedBucketWrapper
     {
         $this->path = self::realPath($path);
         if (!in_array($mode, ['rb', 'wb'], true) || isset(self::$openPaths[$this->path])) {
+            return false;
+        }
+        if ('wb' === $mode && 'open' === self::$brokenStep) {
             return false;
         }
 

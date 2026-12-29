@@ -125,7 +125,8 @@ class ImageFiles
      * Whether files can be renamed in a folder, tried once with a file of one byte.
      *
      * An empty file would not do, because a mounted S3 bucket creates it some time after it is closed. A folder where the
-     * file cannot be written counts as one that takes a rename, and the save itself reports why.
+     * file cannot be written may be such a bucket, so it counts as one that takes no rename until the next save tries
+     * again.
      *
      * @param string $folder Folder of the final names
      *
@@ -137,7 +138,7 @@ class ImageFiles
             $testFile    = $folder.'/.rge'.bin2hex(random_bytes(8));
             $renamedFile = $testFile.'.renamed';
             if (null !== $this->errorOf(static fn (): bool => 1 === file_put_contents($testFile, '1'))) {
-                return true;
+                return false;
             }
 
             $this->renameErrors[$folder] = $this->errorOf(static fn (): bool => rename($testFile, $renamedFile));
