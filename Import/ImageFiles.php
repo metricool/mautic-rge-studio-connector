@@ -7,6 +7,7 @@ namespace MauticPlugin\RgeStudioConnectorBundle\Import;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\ErrorHandler\ErrorHandler;
 use Symfony\Component\Lock\Exception\ExceptionInterface as LockException;
+use Symfony\Component\Lock\Exception\LockConflictedException;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\LockInterface;
 use Symfony\Component\Lock\Store\FlockStore;
@@ -14,9 +15,9 @@ use Symfony\Component\Lock\Store\FlockStore;
 class ImageFiles
 {
     /**
-     * Error of the first rename that a folder rejected, by folder.
+     * Error of the rename that was tried in a folder, or null when the folder took it, by folder.
      *
-     * @var array<string, string>
+     * @var array<string, string|null>
      */
     private array $renameErrors = [];
 
@@ -62,28 +63,30 @@ class ImageFiles
      * Give an image its final name, which comes from its content.
      *
      * A file that already has the name and the right size is the same image, so it stays. One of another size is what an
-     * import that was stopped left, so it is replaced. The imports of one server take turns on a name, because on a
-     * mounted S3 bucket they can see a file that another one is still writing.
+     * import that was stopped left, so it is replaced. The image is renamed, or copied in a folder that takes no rename,
+     * such as a mounted S3 bucket.
      *
-     * @param string $from File to move
-     * @param string $to   Final name
+     * @param string $from     File to move
+     * @param string $to       Final name
+     * @param float  $deadline Unix time with microseconds when waiting for another import must stop
      *
      * @return bool Whether the image has its final name
      */
-    public function move(string $from, string $to): bool
+    public function move(string $from, string $to, float $deadline): bool
     {
-        $lock = $this->acquireLock($to);
-        try {
-            $isSaved = $this->isWholeCopy($from, $to) || $this->renameImage($from, $to) || $this->copyImage($from, $to);
-        } finally {
-            $lock?->release();
+        $folder = dirname($to);
+        $error  = $this->canRenameIn($folder) ? $this->renameErrorOf($from, $to) : $this->lockedCopyErrorOf($from, $to, $deadline);
+        if (null !== $error) {
+            $this->logFailure('an image could not be saved in the media folder.', array_filter(['from' => $from, 'to' => $to, 'rename_error' => $this->renameErrors[$folder] ?? null]), $error);
+
+            return false;
         }
 
-        if ($isSaved && is_file($from)) {
+        if (is_file($from)) {
             $this->remove($from);
         }
 
-        return $isSaved;
+        return true;
     }
 
     /**
@@ -119,80 +122,107 @@ class ImageFiles
     }
 
     /**
-     * Wait until no other import of this server saves an image under this name.
+     * Whether files can be renamed in a folder, tried once with a file of one byte.
      *
-     * The names share 256 lock files. Without a lock the image is still saved.
+     * An empty file would not do, because a mounted S3 bucket creates it some time after it is closed. A folder where the
+     * file cannot be written counts as one that takes a rename, and the save itself reports why.
      *
-     * @param string $path Final name of the image
+     * @param string $folder Folder of the final names
      *
-     * @return LockInterface|null The lock to release, or null when the server gives none
+     * @return bool
      */
-    private function acquireLock(string $path): ?LockInterface
+    private function canRenameIn(string $folder): bool
     {
-        try {
-            $lock = (new LockFactory(new FlockStore($this->lockFolder)))->createLock('rge-studio-image-'.substr(hash('sha256', $path), 0, 2));
-            $lock->acquire(true);
+        if (!array_key_exists($folder, $this->renameErrors)) {
+            $testFile    = $folder.'/.rge'.bin2hex(random_bytes(8));
+            $renamedFile = $testFile.'.renamed';
+            if (null !== $this->errorOf(static fn (): bool => 1 === file_put_contents($testFile, '1'))) {
+                return true;
+            }
 
-            return $lock;
-        } catch (LockException $exception) {
-            $this->logFailure('an image is saved without a lock.', ['path' => $path], $exception->getMessage());
-
-            return null;
+            $this->renameErrors[$folder] = $this->errorOf(static fn (): bool => rename($testFile, $renamedFile));
+            $this->remove(null === $this->renameErrors[$folder] ? $renamedFile : $testFile);
         }
+
+        return null === $this->renameErrors[$folder];
     }
 
     /**
-     * Rename an image to its final name, so nobody sees a part of it under that name.
+     * Rename an image to its final name and give the error.
      *
-     * An image in another folder is first copied under a temporary name beside its final one. A folder that rejected a
-     * rename, as a mounted S3 bucket does, is not asked again.
+     * Nobody sees a part of the image under that name, so this needs no lock. An image in another folder is first copied
+     * under a temporary name beside its final one.
      *
      * @param string $from File to rename
      * @param string $to   Final name
      *
-     * @return bool Whether the image has its final name
+     * @return string|null The error, or null when the image has its final name
      */
-    private function renameImage(string $from, string $to): bool
+    private function renameErrorOf(string $from, string $to): ?string
     {
+        if ($this->isWholeCopy($from, $to)) {
+            return null;
+        }
+
         $folder = dirname($to);
-        if (isset($this->renameErrors[$folder])) {
-            return false;
+        if (realpath(dirname($from)) === realpath($folder)) {
+            return $this->errorOf(static fn (): bool => rename($from, $to));
         }
 
-        $isInFolder = realpath(dirname($from)) === realpath($folder);
-        $image      = $isInFolder ? $from : $folder.'/.rge'.bin2hex(random_bytes(8));
-        $error      = $isInFolder ? null : $this->copyErrorOf($from, $image);
-        $error ??= $this->errorOf(static fn (): bool => rename($image, $to));
-        if (null === $error) {
-            return true;
+        $copy  = $folder.'/.rge'.bin2hex(random_bytes(8));
+        $error = $this->copyErrorOf($from, $copy) ?? $this->errorOf(static fn (): bool => rename($copy, $to));
+        if (null !== $error && is_file($copy)) {
+            $this->remove($copy);
         }
 
-        $this->renameErrors[$folder] = $error;
-        if (!$isInFolder && is_file($image)) {
-            $this->remove($image);
-        }
-
-        return false;
+        return $error;
     }
 
     /**
-     * Copy an image to its final name, for a folder that takes no rename.
+     * Copy an image to its final name while no other import of this server does, and give the error.
      *
-     * @param string $from File to copy
-     * @param string $to   Final name
+     * On a mounted S3 bucket an import sees the file that another one is still writing.
      *
-     * @return bool Whether the image has its final name
+     * @param string $from     File to copy
+     * @param string $to       Final name
+     * @param float  $deadline Unix time with microseconds when waiting for another import must stop
+     *
+     * @return string|null The error, or null when the image has its final name
      */
-    private function copyImage(string $from, string $to): bool
+    private function lockedCopyErrorOf(string $from, string $to, float $deadline): ?string
     {
-        $error = $this->copyErrorOf($from, $to);
-        if (null === $error) {
-            return true;
+        try {
+            $lock  = $this->acquireLock($to, $deadline);
+            $error = $this->isWholeCopy($from, $to) ? null : $this->copyErrorOf($from, $to);
+            $lock->release();
+
+            return $error;
+        } catch (LockException $exception) {
+            return $exception->getMessage();
+        }
+    }
+
+    /**
+     * Wait until no other import of this server saves an image under this name. The names share 256 lock files.
+     *
+     * @param string $path     Final name of the image
+     * @param float  $deadline Unix time with microseconds when waiting must stop
+     *
+     * @return LockInterface The lock to release
+     *
+     * @throws LockException When the server gives no lock, or another import keeps it until the deadline
+     */
+    private function acquireLock(string $path, float $deadline): LockInterface
+    {
+        $lock = (new LockFactory(new FlockStore($this->lockFolder)))->createLock('rge-studio-image-'.substr(hash('sha256', $path), 0, 2));
+        while (!$lock->acquire()) {
+            if (microtime(true) >= $deadline) {
+                throw new LockConflictedException('Another import kept the lock until the time limit.');
+            }
+            usleep(20000);
         }
 
-        $this->logFailure('an image could not be saved in the media folder.', ['from' => $from, 'to' => $to, 'rename_error' => $this->renameErrors[dirname($to)]], $error);
-
-        return false;
+        return $lock;
     }
 
     /**

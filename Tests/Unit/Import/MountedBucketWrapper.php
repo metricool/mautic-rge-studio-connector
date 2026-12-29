@@ -13,12 +13,13 @@ final class MountedBucketWrapper
     public const PREFIX = 'mounted-bucket://';
 
     /**
-     * Step that loses all bytes of a written file but the first: silent, write, close, or null for none.
+     * Step that loses all bytes of a written file but the first: silent, write, close, or null for none. A file of one
+     * byte has nothing to lose, so its steps never break.
      */
     public static ?string $brokenStep = null;
 
     /**
-     * Called before each write.
+     * Called before each write of more than one byte.
      *
      * @var (\Closure(): void)|null
      */
@@ -46,7 +47,7 @@ final class MountedBucketWrapper
 
     private string $path = '';
 
-    private bool $isWritten = false;
+    private bool $canLoseBytes = false;
 
     /**
      * Let PHP open paths that start with the prefix.
@@ -114,16 +115,16 @@ final class MountedBucketWrapper
      */
     public function stream_write(string $content): int
     {
-        if (null !== self::$beforeWrite) {
+        $this->canLoseBytes = strlen($content) > 1;
+        if ($this->canLoseBytes && null !== self::$beforeWrite) {
             (self::$beforeWrite)();
         }
         if (null === $this->handle) {
             return 0;
         }
 
-        $this->isWritten = true;
         fwrite($this->handle, null === self::$brokenStep ? $content : substr($content, 0, 1));
-        if ('write' === self::$brokenStep) {
+        if ($this->canLoseBytes && 'write' === self::$brokenStep) {
             $this->stream_close();
             trigger_error('copy(): Write failed: Input/output error', E_USER_WARNING);
         }
@@ -163,7 +164,7 @@ final class MountedBucketWrapper
         }
         $this->handle = null;
         unset(self::$openPaths[$this->path]);
-        if ('close' === self::$brokenStep && $this->isWritten) {
+        if ($this->canLoseBytes && 'close' === self::$brokenStep) {
             trigger_error('copy(): Close failed: Input/output error', E_USER_WARNING);
         }
     }

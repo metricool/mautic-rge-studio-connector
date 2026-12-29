@@ -431,7 +431,7 @@ class ImageImporter
 
         $outcomes = [];
         foreach ($batch->outcomes() as $url => $outcome) {
-            $outcomes[$url] = isset($outcome['path']) ? $this->store($outcome['path'], $directory) : $outcome;
+            $outcomes[$url] = isset($outcome['path']) ? $this->store($outcome['path'], $directory, $deadline) : $outcome;
         }
 
         return $outcomes;
@@ -474,10 +474,11 @@ class ImageImporter
      *
      * @param string $temporary Downloaded file, still under its temporary name
      * @param string $directory Image folder
+     * @param float  $deadline  Unix time with microseconds when waiting for another import must stop
      *
      * @return array{url?: string, error?: string}
      */
-    private function store(string $temporary, string $directory): array
+    private function store(string $temporary, string $directory, float $deadline): array
     {
         $extension = $this->extension($temporary);
         if (null === $extension) {
@@ -495,7 +496,7 @@ class ImageImporter
 
         $name   = $hash.'.'.$extension;
         $target = $directory.'/'.$name;
-        if (!$this->files->move($temporary, $target)) {
+        if (!$this->files->move($temporary, $target, $deadline)) {
             $this->files->remove($temporary);
 
             return ['error' => 'The image could not be saved in the media folder.'];

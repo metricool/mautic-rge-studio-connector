@@ -17,8 +17,10 @@ final class ImageFilesTest extends TestCase
 
     private ImageFiles $files;
 
+    private float $deadline;
+
     /**
-     * Create an empty folder to work in, and file operations that log to a logger to read.
+     * Create an empty folder to work in, file operations that log to a logger to read, and a time limit for a save.
      *
      * @return void
      */
@@ -26,8 +28,9 @@ final class ImageFilesTest extends TestCase
     {
         $this->directory = sys_get_temp_dir().'/rge-studio-files-'.bin2hex(random_bytes(6));
         mkdir($this->directory);
-        $this->logger = new SpyLogger();
-        $this->files  = new ImageFiles($this->logger, $this->directory.'/locks');
+        $this->logger   = new SpyLogger();
+        $this->files    = new ImageFiles($this->logger, $this->directory.'/locks');
+        $this->deadline = microtime(true) + 10;
     }
 
     /**
@@ -95,21 +98,21 @@ final class ImageFilesTest extends TestCase
     public function testMoveLogsAFailedSave(): void
     {
         file_put_contents($this->directory.'/a', 'a');
-        self::assertTrue($this->files->move($this->directory.'/a', $this->directory.'/b'));
+        self::assertTrue($this->files->move($this->directory.'/a', $this->directory.'/b', $this->deadline));
 
         self::assertFileExists($this->directory.'/b');
         self::assertSame([], $this->logger->records);
 
         mkdir($this->directory.'/taken');
         file_put_contents($this->directory.'/c', 'c');
-        self::assertFalse($this->files->move($this->directory.'/c', $this->directory.'/taken'));
+        self::assertFalse($this->files->move($this->directory.'/c', $this->directory.'/taken', $this->deadline));
 
-        self::assertFileExists($this->directory.'/c');
-        $this->assertLogged('an image could not be saved in the media folder.', ['from' => $this->directory.'/c', 'to' => $this->directory.'/taken'], 'copy(', 'rename(');
+        self::assertSame(['b' => 'a', 'c' => 'c'], $this->contents());
+        $this->assertLogged('an image could not be saved in the media folder.', ['from' => $this->directory.'/c', 'to' => $this->directory.'/taken'], 'rename(');
     }
 
     /**
-     * A disk that takes a rename gets no copy, so the file stays the same one.
+     * A disk that takes a rename gets no copy, so the file stays the same one. It needs no lock and leaves no other file.
      *
      * @return void
      */
@@ -118,8 +121,10 @@ final class ImageFilesTest extends TestCase
         file_put_contents($this->directory.'/a', 'image');
         $inode = fileinode($this->directory.'/a');
 
-        self::assertTrue($this->files->move($this->directory.'/a', $this->directory.'/b'));
+        self::assertTrue($this->files->move($this->directory.'/a', $this->directory.'/b', $this->deadline));
         self::assertSame($inode, fileinode($this->directory.'/b'));
+        self::assertSame(['b' => 'image'], $this->contents());
+        self::assertDirectoryDoesNotExist($this->directory.'/locks');
     }
 
     /**
@@ -134,7 +139,7 @@ final class ImageFilesTest extends TestCase
         file_put_contents($this->directory.'/images/a', 'image');
         $inode = fileinode($this->directory.'/images/a');
 
-        self::assertTrue($this->files->move($this->directory.'/images/a', $this->directory.'/link/b'));
+        self::assertTrue($this->files->move($this->directory.'/images/a', $this->directory.'/link/b', $this->deadline));
         self::assertSame($inode, fileinode($this->directory.'/images/b'));
         unlink($this->directory.'/link');
     }
@@ -152,38 +157,39 @@ final class ImageFilesTest extends TestCase
         file_put_contents($this->directory.'/b', 'im');
         $inode = fileinode($this->directory.'/b');
 
-        self::assertTrue($this->files->move($this->directory.'/temporary/a', $this->directory.'/b'));
+        self::assertTrue($this->files->move($this->directory.'/temporary/a', $this->directory.'/b', $this->deadline));
         clearstatcache();
 
         self::assertSame(['b' => 'image'], $this->contents());
         self::assertNotSame($inode, fileinode($this->directory.'/b'));
         self::assertFileDoesNotExist($this->directory.'/temporary/a');
         self::assertSame([], $this->logger->records);
+        self::assertDirectoryDoesNotExist($this->directory.'/locks');
     }
 
     /**
      * An image in another folder that gets no final name stays where it is, the copy beside the final name is removed,
-     * and both errors are logged.
+     * and the error is logged.
      *
-     * @param string           $target      Final name, in the test's folder
-     * @param non-empty-string $renameError Start of the first error
+     * @param string           $target Final name, in the test's folder
+     * @param non-empty-string $error  Start of the error
      *
      * @return void
      *
      * @dataProvider unusableTargets
      */
     #[DataProvider('unusableTargets')]
-    public function testMoveFromAnotherFolderLogsAFailedSave(string $target, string $renameError): void
+    public function testMoveFromAnotherFolderLogsAFailedSave(string $target, string $error): void
     {
         mkdir($this->directory.'/temporary');
         mkdir($this->directory.'/taken');
         file_put_contents($this->directory.'/temporary/a', 'image');
 
-        self::assertFalse($this->files->move($this->directory.'/temporary/a', $this->directory.$target));
+        self::assertFalse($this->files->move($this->directory.'/temporary/a', $this->directory.$target, $this->deadline));
 
         self::assertFileExists($this->directory.'/temporary/a');
         self::assertSame([], $this->contents());
-        $this->assertLogged('an image could not be saved in the media folder.', ['from' => $this->directory.'/temporary/a', 'to' => $this->directory.$target], 'copy(', $renameError);
+        $this->assertLogged('an image could not be saved in the media folder.', ['from' => $this->directory.'/temporary/a', 'to' => $this->directory.$target], $error);
     }
 
     /**
@@ -195,6 +201,31 @@ final class ImageFilesTest extends TestCase
     {
         yield 'a folder has the name' => ['/taken', 'rename('];
         yield 'the folder is missing' => ['/missing/b', 'copy('];
+    }
+
+    /**
+     * A failed save does not end the renames in a folder that takes them, whether the image could not be copied or the
+     * folder could not be written.
+     *
+     * @return void
+     */
+    public function testMoveStillRenamesAfterAFailedSave(): void
+    {
+        mkdir($this->directory.'/temporary');
+        file_put_contents($this->directory.'/temporary/a', 'image');
+        self::assertFalse($this->files->move($this->directory.'/temporary/missing', $this->directory.'/b', $this->deadline));
+        self::assertFalse($this->files->move($this->directory.'/temporary/a', $this->directory.'/images/b', $this->deadline));
+        self::assertCount(2, $this->logger->records);
+
+        mkdir($this->directory.'/images');
+        self::assertTrue($this->files->move($this->directory.'/temporary/a', $this->directory.'/images/b', $this->deadline));
+        file_put_contents($this->directory.'/temporary/a', 'image');
+        self::assertTrue($this->files->move($this->directory.'/temporary/a', $this->directory.'/b', $this->deadline));
+
+        self::assertSame(['b' => 'image'], $this->contents());
+        self::assertSame('image', file_get_contents($this->directory.'/images/b'));
+        self::assertDirectoryDoesNotExist($this->directory.'/locks');
+        self::assertCount(2, $this->logger->records);
     }
 
     /**
@@ -239,7 +270,7 @@ final class ImageFilesTest extends TestCase
     }
 
     /**
-     * A folder that rejected a rename is not asked again, and the rename's error stays in the log of a later failure.
+     * A folder that rejected a rename is not asked again, and the rename's error is in the log of a later failure.
      *
      * @return void
      */
@@ -251,9 +282,9 @@ final class ImageFilesTest extends TestCase
 
         MountedBucketWrapper::start();
         try {
-            self::assertTrue($this->files->move($folder.'/a', $folder.'/b'));
+            self::assertTrue($this->files->move($folder.'/a', $folder.'/b', $this->deadline));
             MountedBucketWrapper::$brokenStep = 'silent';
-            self::assertFalse($this->files->move($folder.'/c', $folder.'/d'));
+            self::assertFalse($this->files->move($folder.'/c', $folder.'/d', $this->deadline));
             self::assertSame(1, MountedBucketWrapper::$renameCount);
         } finally {
             MountedBucketWrapper::stop();
@@ -272,7 +303,7 @@ final class ImageFilesTest extends TestCase
     {
         file_put_contents($this->directory.'/a', 'image');
         file_put_contents($this->directory.'/b', 'saved');
-        self::assertTrue($this->files->move($this->directory.'/a', $this->directory.'/b'));
+        self::assertTrue($this->files->move($this->directory.'/a', $this->directory.'/b', $this->deadline));
         self::assertSame(['b' => 'saved'], $this->contents());
 
         file_put_contents($this->directory.'/a', 'image');
@@ -325,10 +356,7 @@ final class ImageFilesTest extends TestCase
         file_put_contents($this->directory.'/a', 'image');
         $areLocksFree = [];
         $lookAtLock   = function () use (&$areLocksFree): void {
-            $lockFiles = glob($this->directory.'/locks/*') ?: [];
-            self::assertCount(1, $lockFiles);
-            $lockFile = fopen($lockFiles[0], 'rb');
-            self::assertIsResource($lockFile);
+            $lockFile       = $this->openLockFile();
             $areLocksFree[] = flock($lockFile, LOCK_EX | LOCK_NB);
             fclose($lockFile);
         };
@@ -340,19 +368,91 @@ final class ImageFilesTest extends TestCase
     }
 
     /**
-     * A server that gives no lock still saves the image, and the log says why there was no lock.
+     * An image whose lock another import keeps is given up at the time limit, not before and not much later, and the
+     * saved file stays as it is.
      *
      * @return void
      */
-    public function testMoveSavesWithoutALock(): void
+    public function testMoveGivesUpALockAtTheTimeLimit(): void
+    {
+        $folder = MountedBucketWrapper::PREFIX.$this->directory;
+        file_put_contents($this->directory.'/a', 'image');
+        self::assertTrue($this->moveOnMountedBucket($folder.'/a'));
+        file_put_contents($this->directory.'/a', 'other image');
+
+        $lockFile = $this->openLockFile();
+        self::assertTrue(flock($lockFile, LOCK_EX | LOCK_NB));
+        $start          = microtime(true);
+        $this->deadline = $start + 0.3;
+        self::assertFalse($this->moveOnMountedBucket($folder.'/a'));
+        $seconds = microtime(true) - $start;
+        fclose($lockFile);
+
+        self::assertGreaterThanOrEqual(0.3, $seconds);
+        self::assertLessThan(3, $seconds);
+        self::assertSame(['a' => 'other image', 'b' => 'image'], $this->contents());
+        $this->assertLogged('an image could not be saved in the media folder.', ['from' => $folder.'/a', 'to' => $folder.'/b'], 'Another import kept the lock ', 'rename(');
+    }
+
+    /**
+     * An image waits for a lock that another process gives back before the time limit.
+     *
+     * @return void
+     */
+    public function testMoveWaitsForALock(): void
+    {
+        $folder = MountedBucketWrapper::PREFIX.$this->directory;
+        file_put_contents($this->directory.'/a', 'image');
+        self::assertTrue($this->moveOnMountedBucket($folder.'/a'));
+        file_put_contents($this->directory.'/a', 'other image');
+
+        $lockFile     = $this->openLockFile();
+        $otherProcess = proc_open([\PHP_BINARY, '-r', '$file = fopen($argv[1], "rb"); flock($file, LOCK_EX); echo "x"; usleep(300000);', stream_get_meta_data($lockFile)['uri'] ?? ''], [1 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($otherProcess);
+        self::assertSame('x', fread($pipes[1], 1));
+        self::assertFalse(flock($lockFile, LOCK_EX | LOCK_NB));
+        self::assertTrue($this->moveOnMountedBucket($folder.'/a'));
+        fclose($lockFile);
+        fclose($pipes[1]);
+        proc_close($otherProcess);
+
+        self::assertSame(['b' => 'other image'], $this->contents());
+        self::assertSame([], $this->logger->records);
+    }
+
+    /**
+     * An image that is downloaded just before the time limit is still saved when its lock is free.
+     *
+     * @return void
+     */
+    public function testMoveTakesAFreeLockAfterTheTimeLimit(): void
+    {
+        file_put_contents($this->directory.'/a', 'image');
+        $this->deadline = microtime(true) - 1;
+
+        self::assertTrue($this->moveOnMountedBucket(MountedBucketWrapper::PREFIX.$this->directory.'/a'));
+        self::assertSame(['b' => 'image'], $this->contents());
+    }
+
+    /**
+     * A server that gives no lock saves no image on a mounted bucket, and the log says why. An ordinary disk needs none.
+     *
+     * @return void
+     */
+    public function testMoveOnAMountedBucketNeedsALock(): void
     {
         file_put_contents($this->directory.'/a', 'image');
         touch($this->directory.'/file');
+        $this->files = new ImageFiles($this->logger, $this->directory.'/file');
+        $folder      = MountedBucketWrapper::PREFIX.$this->directory;
 
-        self::assertTrue((new ImageFiles($this->logger, $this->directory.'/file'))->move($this->directory.'/a', $this->directory.'/b'));
+        self::assertFalse($this->moveOnMountedBucket($folder.'/a'));
+        self::assertSame(['a' => 'image', 'file' => ''], $this->contents());
+        $this->assertLogged('an image could not be saved in the media folder.', ['from' => $folder.'/a', 'to' => $folder.'/b'], 'The FlockStore directory ', 'rename(');
 
+        self::assertTrue($this->files->move($this->directory.'/a', $this->directory.'/b', $this->deadline));
         self::assertSame(['b' => 'image', 'file' => ''], $this->contents());
-        $this->assertLogged('an image is saved without a lock.', ['path' => $this->directory.'/b'], 'The FlockStore directory ');
+        self::assertCount(1, $this->logger->records);
     }
 
     /**
@@ -438,10 +538,25 @@ final class ImageFilesTest extends TestCase
         MountedBucketWrapper::$brokenStep  = $brokenStep;
         MountedBucketWrapper::$beforeWrite = $beforeWrite;
         try {
-            return $this->files->move($from, MountedBucketWrapper::PREFIX.$this->directory.'/b');
+            return $this->files->move($from, MountedBucketWrapper::PREFIX.$this->directory.'/b', $this->deadline);
         } finally {
             MountedBucketWrapper::stop();
         }
+    }
+
+    /**
+     * Open the only lock file that the moves of this test made.
+     *
+     * @return resource
+     */
+    private function openLockFile(): mixed
+    {
+        $paths = glob($this->directory.'/locks/*') ?: [];
+        self::assertCount(1, $paths);
+        $lockFile = fopen($paths[0], 'rb');
+        self::assertIsResource($lockFile);
+
+        return $lockFile;
     }
 
     /**
