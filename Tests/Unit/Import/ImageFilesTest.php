@@ -27,7 +27,7 @@ final class ImageFilesTest extends TestCase
         $this->directory = sys_get_temp_dir().'/rge-studio-files-'.bin2hex(random_bytes(6));
         mkdir($this->directory);
         $this->logger = new SpyLogger();
-        $this->files  = new ImageFiles($this->logger);
+        $this->files  = new ImageFiles($this->logger, $this->directory.'/locks');
     }
 
     /**
@@ -105,7 +105,7 @@ final class ImageFilesTest extends TestCase
         self::assertFalse($this->files->move($this->directory.'/c', $this->directory.'/taken'));
 
         self::assertFileExists($this->directory.'/c');
-        $this->assertLogged('an image could not be saved in the media folder.', ['from' => $this->directory.'/c', 'to' => $this->directory.'/taken'], 'fopen(', 'rename(');
+        $this->assertLogged('an image could not be saved in the media folder.', ['from' => $this->directory.'/c', 'to' => $this->directory.'/taken'], 'copy(', 'rename(');
     }
 
     /**
@@ -140,68 +140,143 @@ final class ImageFilesTest extends TestCase
     }
 
     /**
-     * A file in another folder is copied and removed, because PHP's own rename between disks warns on a mounted bucket.
+     * An image in another folder is copied beside its final name and renamed, so the final name replaces a half
+     * written file at once and never holds one itself.
      *
      * @return void
      */
-    public function testMoveCopiesFromAnotherFolder(): void
+    public function testMoveFromAnotherFolderEndsWithARename(): void
     {
         mkdir($this->directory.'/temporary');
         file_put_contents($this->directory.'/temporary/a', 'image');
-        $inode = fileinode($this->directory.'/temporary/a');
+        file_put_contents($this->directory.'/b', 'im');
+        $inode = fileinode($this->directory.'/b');
 
         self::assertTrue($this->files->move($this->directory.'/temporary/a', $this->directory.'/b'));
+        clearstatcache();
 
-        self::assertSame('image', file_get_contents($this->directory.'/b'));
+        self::assertSame(['b' => 'image'], $this->contents());
         self::assertNotSame($inode, fileinode($this->directory.'/b'));
         self::assertFileDoesNotExist($this->directory.'/temporary/a');
         self::assertSame([], $this->logger->records);
     }
 
     /**
-     * A file in another folder that cannot be copied stays, and only the copy's error is logged.
+     * An image in another folder that gets no final name stays where it is, the copy beside the final name is removed,
+     * and both errors are logged.
+     *
+     * @param string           $target      Final name, in the test's folder
+     * @param non-empty-string $renameError Start of the first error
      *
      * @return void
+     *
+     * @dataProvider unusableTargets
      */
-    public function testMoveFromAnotherFolderLogsAFailedCopy(): void
+    #[DataProvider('unusableTargets')]
+    public function testMoveFromAnotherFolderLogsAFailedSave(string $target, string $renameError): void
     {
         mkdir($this->directory.'/temporary');
         mkdir($this->directory.'/taken');
         file_put_contents($this->directory.'/temporary/a', 'image');
 
-        self::assertFalse($this->files->move($this->directory.'/temporary/a', $this->directory.'/taken'));
+        self::assertFalse($this->files->move($this->directory.'/temporary/a', $this->directory.$target));
 
         self::assertFileExists($this->directory.'/temporary/a');
-        $this->assertLogged('an image could not be saved in the media folder.', ['from' => $this->directory.'/temporary/a', 'to' => $this->directory.'/taken'], 'fopen(');
+        self::assertSame([], $this->contents());
+        $this->assertLogged('an image could not be saved in the media folder.', ['from' => $this->directory.'/temporary/a', 'to' => $this->directory.$target], 'copy(', $renameError);
     }
 
     /**
-     * On a mounted bucket the image is copied to its final name and the first file is removed, with nothing logged.
+     * Final names that no image can get.
+     *
+     * @return iterable<string, array{string, non-empty-string}>
+     */
+    public static function unusableTargets(): iterable
+    {
+        yield 'a folder has the name' => ['/taken', 'rename('];
+        yield 'the folder is missing' => ['/missing/b', 'copy('];
+    }
+
+    /**
+     * On a mounted bucket an image is copied to its final name and the first file is removed, with nothing logged, from
+     * the same folder and from another disk. A half written file under the final name is replaced.
+     *
+     * @param string $prefix    Prefix of the first file's path
+     * @param string $savedFile Content already under the final name, empty for no file
      *
      * @return void
+     *
+     * @dataProvider mountedBucketMoves
      */
-    public function testMoveCopiesOnAMountedBucket(): void
+    #[DataProvider('mountedBucketMoves')]
+    public function testMoveCopiesOnAMountedBucket(string $prefix, string $savedFile): void
     {
-        file_put_contents($this->directory.'/a', 'image');
+        mkdir($this->directory.'/temporary');
+        $from = '' === $prefix ? $this->directory.'/temporary/a' : $this->directory.'/a';
+        file_put_contents($from, 'image');
+        if ('' !== $savedFile) {
+            file_put_contents($this->directory.'/b', $savedFile);
+        }
 
-        self::assertTrue($this->moveOnMountedBucket());
+        self::assertTrue($this->moveOnMountedBucket($prefix.$from));
 
         self::assertSame(['b' => 'image'], $this->contents());
+        self::assertFileDoesNotExist($from);
         self::assertSame([], $this->logger->records);
     }
 
     /**
-     * On a mounted bucket an image that got the final name in the meantime stays, and the first file is removed.
+     * Places an image comes from, and what already has its final name.
+     *
+     * @return iterable<string, array{string, string}>
+     */
+    public static function mountedBucketMoves(): iterable
+    {
+        yield 'from the bucket' => [MountedBucketWrapper::PREFIX, ''];
+        yield 'from another disk' => ['', ''];
+        yield 'over a half written file' => [MountedBucketWrapper::PREFIX, 'im'];
+        yield 'from another disk over a half written file' => ['', 'im'];
+    }
+
+    /**
+     * A folder that rejected a rename is not asked again, and the rename's error stays in the log of a later failure.
      *
      * @return void
      */
-    public function testMoveKeepsAnImageSavedInTheMeantime(): void
+    public function testMoveTriesOneRenameInAFolder(): void
+    {
+        $folder = MountedBucketWrapper::PREFIX.$this->directory;
+        file_put_contents($this->directory.'/a', 'first');
+        file_put_contents($this->directory.'/c', 'second');
+
+        MountedBucketWrapper::start();
+        try {
+            self::assertTrue($this->files->move($folder.'/a', $folder.'/b'));
+            MountedBucketWrapper::$brokenStep = 'silent';
+            self::assertFalse($this->files->move($folder.'/c', $folder.'/d'));
+            self::assertSame(1, MountedBucketWrapper::$renameCount);
+        } finally {
+            MountedBucketWrapper::stop();
+        }
+
+        self::assertSame(['b' => 'first', 'c' => 'second'], $this->contents());
+        $this->assertLogged('an image could not be saved in the media folder.', ['from' => $folder.'/c', 'to' => $folder.'/d'], 'The copy is not whole.', 'rename(');
+    }
+
+    /**
+     * An image that is already saved whole stays as it is, on any disk, and the first file is removed.
+     *
+     * @return void
+     */
+    public function testMoveKeepsAnImageThatIsAlreadySaved(): void
     {
         file_put_contents($this->directory.'/a', 'image');
         file_put_contents($this->directory.'/b', 'saved');
+        self::assertTrue($this->files->move($this->directory.'/a', $this->directory.'/b'));
+        self::assertSame(['b' => 'saved'], $this->contents());
 
-        self::assertTrue($this->moveOnMountedBucket());
-
+        file_put_contents($this->directory.'/a', 'image');
+        self::assertTrue($this->moveOnMountedBucket(MountedBucketWrapper::PREFIX.$this->directory.'/a'));
         self::assertSame(['b' => 'saved'], $this->contents());
         self::assertSame([], $this->logger->records);
     }
@@ -209,34 +284,75 @@ final class ImageFilesTest extends TestCase
     /**
      * A copy that is not whole is removed and logged with both errors, and the first file stays.
      *
-     * @param bool             $isWriteRejected Whether the write ends with a PHP error, or loses bytes without one
-     * @param non-empty-string $copyError       Start of the copy's error
+     * @param string           $brokenStep Step that loses bytes
+     * @param non-empty-string $copyError  Start of the copy's error
      *
      * @return void
      *
-     * @dataProvider brokenWrites
+     * @dataProvider brokenCopies
      */
-    #[DataProvider('brokenWrites')]
-    public function testMoveRemovesACopyThatIsNotWhole(bool $isWriteRejected, string $copyError): void
+    #[DataProvider('brokenCopies')]
+    public function testMoveRemovesACopyThatIsNotWhole(string $brokenStep, string $copyError): void
     {
         file_put_contents($this->directory.'/a', 'image');
+        $folder = MountedBucketWrapper::PREFIX.$this->directory;
 
-        self::assertFalse($this->moveOnMountedBucket(!$isWriteRejected, $isWriteRejected));
+        self::assertFalse($this->moveOnMountedBucket($folder.'/a', $brokenStep));
 
         self::assertSame(['a' => 'image'], $this->contents());
-        $folder = MountedBucketWrapper::PREFIX.$this->directory;
         $this->assertLogged('an image could not be saved in the media folder.', ['from' => $folder.'/a', 'to' => $folder.'/b'], $copyError, 'rename(');
     }
 
     /**
-     * Ways a write can break.
+     * Steps of a copy that can lose bytes.
      *
-     * @return iterable<string, array{bool, non-empty-string}>
+     * @return iterable<string, array{string, non-empty-string}>
      */
-    public static function brokenWrites(): iterable
+    public static function brokenCopies(): iterable
     {
-        yield 'with a PHP error' => [true, 'fwrite(): Input/output error'];
-        yield 'without a PHP error' => [false, 'The operation failed without a PHP error.'];
+        yield 'without a PHP error' => ['silent', 'The copy is not whole.'];
+        yield 'while it is written' => ['write', 'copy(): Write failed: '];
+        yield 'while it is closed' => ['close', 'copy(): Close failed: '];
+    }
+
+    /**
+     * Another import of the same server waits while an image is written, and no longer once it is saved.
+     *
+     * @return void
+     */
+    public function testMoveHoldsALockWhileTheImageIsWritten(): void
+    {
+        file_put_contents($this->directory.'/a', 'image');
+        $areLocksFree = [];
+        $lookAtLock   = function () use (&$areLocksFree): void {
+            $lockFiles = glob($this->directory.'/locks/*') ?: [];
+            self::assertCount(1, $lockFiles);
+            $lockFile = fopen($lockFiles[0], 'rb');
+            self::assertIsResource($lockFile);
+            $areLocksFree[] = flock($lockFile, LOCK_EX | LOCK_NB);
+            fclose($lockFile);
+        };
+
+        self::assertTrue($this->moveOnMountedBucket(MountedBucketWrapper::PREFIX.$this->directory.'/a', null, $lookAtLock));
+        $lookAtLock();
+
+        self::assertSame([false, true], $areLocksFree);
+    }
+
+    /**
+     * A server that gives no lock still saves the image, and the log says why there was no lock.
+     *
+     * @return void
+     */
+    public function testMoveSavesWithoutALock(): void
+    {
+        file_put_contents($this->directory.'/a', 'image');
+        touch($this->directory.'/file');
+
+        self::assertTrue((new ImageFiles($this->logger, $this->directory.'/file'))->move($this->directory.'/a', $this->directory.'/b'));
+
+        self::assertSame(['b' => 'image', 'file' => ''], $this->contents());
+        $this->assertLogged('an image is saved without a lock.', ['path' => $this->directory.'/b'], 'The FlockStore directory ');
     }
 
     /**
@@ -308,38 +424,38 @@ final class ImageFilesTest extends TestCase
     }
 
     /**
-     * Move the file a to the name b while the test's folder acts as a mounted bucket.
+     * Move a file to the name b in the test's folder, which acts as a mounted bucket.
      *
-     * @param bool $isWriteCut      Whether only the first byte of a write arrives
-     * @param bool $isWriteRejected Whether a write ends with a PHP error
+     * @param string                  $from        File to move
+     * @param string|null             $brokenStep  Step of the copy that loses bytes, null for none
+     * @param (\Closure(): void)|null $beforeWrite Called before each write
      *
      * @return bool
      */
-    private function moveOnMountedBucket(bool $isWriteCut = false, bool $isWriteRejected = false): bool
+    private function moveOnMountedBucket(string $from, ?string $brokenStep = null, ?\Closure $beforeWrite = null): bool
     {
-        $folder = MountedBucketWrapper::PREFIX.$this->directory;
-
         MountedBucketWrapper::start();
-        MountedBucketWrapper::$isWriteCut      = $isWriteCut;
-        MountedBucketWrapper::$isWriteRejected = $isWriteRejected;
+        MountedBucketWrapper::$brokenStep  = $brokenStep;
+        MountedBucketWrapper::$beforeWrite = $beforeWrite;
         try {
-            return $this->files->move($folder.'/a', $folder.'/b');
+            return $this->files->move($from, MountedBucketWrapper::PREFIX.$this->directory.'/b');
         } finally {
             MountedBucketWrapper::stop();
         }
     }
 
     /**
-     * Content of every file in the test's folder, by name.
+     * Content of every file in the test's folder, hidden ones included, by name.
      *
      * @return array<string, string>
      */
     private function contents(): array
     {
         $contents = [];
-        foreach (glob($this->directory.'/*') ?: [] as $path) {
+        foreach (array_filter(glob($this->directory.'/{,.}[!.]*', GLOB_BRACE) ?: [], is_file(...)) as $path) {
             $contents[basename($path)] = (string) file_get_contents($path);
         }
+        ksort($contents);
 
         return $contents;
     }

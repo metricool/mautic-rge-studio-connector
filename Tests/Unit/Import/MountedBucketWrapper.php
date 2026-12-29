@@ -5,22 +5,29 @@ declare(strict_types=1);
 namespace MauticPlugin\RgeStudioConnectorBundle\Tests\Unit\Import;
 
 /**
- * Stands in for a folder on a mounted S3 bucket. It takes no rename, no new permissions, no write to a file that
- * exists and no removal of an open file, as Mountpoint for Amazon S3 does.
+ * Stands in for a folder on a mounted S3 bucket. It takes no rename, no new permissions and nothing on a file that is
+ * still open, as Mountpoint for Amazon S3 does.
  */
 final class MountedBucketWrapper
 {
     public const PREFIX = 'mounted-bucket://';
 
     /**
-     * Whether only the first byte of a write arrives, while the writer is told that all of it did.
+     * Step that loses all bytes of a written file but the first: silent, write, close, or null for none.
      */
-    public static bool $isWriteCut = false;
+    public static ?string $brokenStep = null;
 
     /**
-     * Whether a write ends with a PHP error after its first byte.
+     * Called before each write.
+     *
+     * @var (\Closure(): void)|null
      */
-    public static bool $isWriteRejected = false;
+    public static ?\Closure $beforeWrite = null;
+
+    /**
+     * Number of renames that were tried.
+     */
+    public static int $renameCount = 0;
 
     /**
      * @var resource|null
@@ -39,6 +46,8 @@ final class MountedBucketWrapper
 
     private string $path = '';
 
+    private bool $isWritten = false;
+
     /**
      * Let PHP open paths that start with the prefix.
      *
@@ -46,9 +55,10 @@ final class MountedBucketWrapper
      */
     public static function start(): void
     {
-        self::$isWriteCut      = false;
-        self::$isWriteRejected = false;
-        self::$openPaths       = [];
+        self::$brokenStep  = null;
+        self::$beforeWrite = null;
+        self::$renameCount = 0;
+        self::$openPaths   = [];
         stream_wrapper_register(rtrim(self::PREFIX, ':/'), self::class);
     }
 
@@ -63,7 +73,7 @@ final class MountedBucketWrapper
     }
 
     /**
-     * Open a file to read it, or a new file to write it.
+     * Open a file that is not open yet, to read it or to write all of it.
      *
      * @param string $path Path with the prefix
      * @param string $mode Mode of fopen
@@ -73,7 +83,7 @@ final class MountedBucketWrapper
     public function stream_open(string $path, string $mode): bool
     {
         $this->path = self::realPath($path);
-        if ('rb' !== $mode && ('xb' !== $mode || file_exists($this->path))) {
+        if (!in_array($mode, ['rb', 'wb'], true) || isset(self::$openPaths[$this->path])) {
             return false;
         }
 
@@ -104,17 +114,18 @@ final class MountedBucketWrapper
      */
     public function stream_write(string $content): int
     {
+        if (null !== self::$beforeWrite) {
+            (self::$beforeWrite)();
+        }
         if (null === $this->handle) {
             return 0;
         }
 
-        if (!self::$isWriteCut && !self::$isWriteRejected) {
-            return (int) fwrite($this->handle, $content);
-        }
-
-        fwrite($this->handle, $content, 1);
-        if (self::$isWriteRejected) {
-            trigger_error('fwrite(): Input/output error', E_USER_WARNING);
+        $this->isWritten = true;
+        fwrite($this->handle, null === self::$brokenStep ? $content : substr($content, 0, 1));
+        if ('write' === self::$brokenStep) {
+            $this->stream_close();
+            trigger_error('copy(): Write failed: Input/output error', E_USER_WARNING);
         }
 
         return strlen($content);
@@ -150,7 +161,11 @@ final class MountedBucketWrapper
         if (null !== $this->handle) {
             fclose($this->handle);
         }
+        $this->handle = null;
         unset(self::$openPaths[$this->path]);
+        if ('close' === self::$brokenStep && $this->isWritten) {
+            trigger_error('copy(): Close failed: Input/output error', E_USER_WARNING);
+        }
     }
 
     /**
@@ -185,7 +200,7 @@ final class MountedBucketWrapper
     }
 
     /**
-     * Reject a rename.
+     * Count and reject a rename.
      *
      * @param string $from Path with the prefix
      * @param string $to   New path with the prefix
@@ -194,6 +209,7 @@ final class MountedBucketWrapper
      */
     public function rename(string $from, string $to): bool
     {
+        ++self::$renameCount;
         trigger_error('rename('.$from.','.$to.'): Function not implemented', E_USER_WARNING);
 
         return false;

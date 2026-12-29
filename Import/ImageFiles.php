@@ -6,16 +6,30 @@ namespace MauticPlugin\RgeStudioConnectorBundle\Import;
 
 use Psr\Log\LoggerInterface;
 use Symfony\Component\ErrorHandler\ErrorHandler;
+use Symfony\Component\Lock\Exception\ExceptionInterface as LockException;
+use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\LockInterface;
+use Symfony\Component\Lock\Store\FlockStore;
 
 class ImageFiles
 {
     /**
+     * Error of the first rename that a folder rejected, by folder.
+     *
+     * @var array<string, string>
+     */
+    private array $renameErrors = [];
+
+    /**
      * Build the file operations of the image folder.
      *
-     * @param LoggerInterface $logger Mautic logger, which receives the PHP error of every failed operation
+     * @param LoggerInterface $logger     Mautic logger, which receives the PHP error of every failed operation
+     * @param string|null     $lockFolder Folder for the lock files, null for the system's temporary folder
      */
-    public function __construct(private LoggerInterface $logger)
-    {
+    public function __construct(
+        private LoggerInterface $logger,
+        private ?string $lockFolder = null,
+    ) {
     }
 
     /**
@@ -47,8 +61,9 @@ class ImageFiles
     /**
      * Give an image its final name, which comes from its content.
      *
-     * A file in another folder, or in a folder that takes no rename, such as a mounted S3 bucket, is copied and then
-     * removed. A file that got the name in the meantime holds the same image, so it stays as it is.
+     * A file that already has the name and the right size is the same image, so it stays. One of another size is what an
+     * import that was stopped left, so it is replaced. The imports of one server take turns on a name, because on a
+     * mounted S3 bucket they can see a file that another one is still writing.
      *
      * @param string $from File to move
      * @param string $to   Final name
@@ -57,21 +72,18 @@ class ImageFiles
      */
     public function move(string $from, string $to): bool
     {
-        $context = ['from' => $from, 'to' => $to];
-        if (realpath(dirname($from)) === realpath(dirname($to))) {
-            $renameError = $this->errorOf(static fn (): bool => rename($from, $to));
-            if (null === $renameError) {
-                return true;
-            }
-            $context['rename_error'] = $renameError;
+        $lock = $this->acquireLock($to);
+        try {
+            $isSaved = $this->isWholeCopy($from, $to) || $this->renameImage($from, $to) || $this->copyImage($from, $to);
+        } finally {
+            $lock?->release();
         }
 
-        if (!$this->attempt(fn (): bool => $this->copyImage($from, $to), 'an image could not be saved in the media folder.', $context)) {
-            return false;
+        if ($isSaved && is_file($from)) {
+            $this->remove($from);
         }
-        $this->remove($from);
 
-        return true;
+        return $isSaved;
     }
 
     /**
@@ -87,6 +99,7 @@ class ImageFiles
     public function makeReadable(string $path): void
     {
         $error = $this->errorOf(static fn (): bool => chmod($path, 0644));
+        clearstatcache();
         if (null !== $error && !(is_file($path) && 0 !== (fileperms($path) & 0040))) {
             $this->logFailure('a saved image could not be made readable.', ['path' => $path], $error);
         }
@@ -106,47 +119,118 @@ class ImageFiles
     }
 
     /**
-     * Copy an image to its final name, unless another import saved it there in the meantime.
+     * Wait until no other import of this server saves an image under this name.
      *
-     * A copy that is not whole is removed.
+     * The names share 256 lock files. Without a lock the image is still saved.
+     *
+     * @param string $path Final name of the image
+     *
+     * @return LockInterface|null The lock to release, or null when the server gives none
+     */
+    private function acquireLock(string $path): ?LockInterface
+    {
+        try {
+            $lock = (new LockFactory(new FlockStore($this->lockFolder)))->createLock('rge-studio-image-'.substr(hash('sha256', $path), 0, 2));
+            $lock->acquire(true);
+
+            return $lock;
+        } catch (LockException $exception) {
+            $this->logFailure('an image is saved without a lock.', ['path' => $path], $exception->getMessage());
+
+            return null;
+        }
+    }
+
+    /**
+     * Rename an image to its final name, so nobody sees a part of it under that name.
+     *
+     * An image in another folder is first copied under a temporary name beside its final one. A folder that rejected a
+     * rename, as a mounted S3 bucket does, is not asked again.
+     *
+     * @param string $from File to rename
+     * @param string $to   Final name
+     *
+     * @return bool Whether the image has its final name
+     */
+    private function renameImage(string $from, string $to): bool
+    {
+        $folder = dirname($to);
+        if (isset($this->renameErrors[$folder])) {
+            return false;
+        }
+
+        $isInFolder = realpath(dirname($from)) === realpath($folder);
+        $image      = $isInFolder ? $from : $folder.'/.rge'.bin2hex(random_bytes(8));
+        $error      = $isInFolder ? null : $this->copyErrorOf($from, $image);
+        $error ??= $this->errorOf(static fn (): bool => rename($image, $to));
+        if (null === $error) {
+            return true;
+        }
+
+        $this->renameErrors[$folder] = $error;
+        if (!$isInFolder && is_file($image)) {
+            $this->remove($image);
+        }
+
+        return false;
+    }
+
+    /**
+     * Copy an image to its final name, for a folder that takes no rename.
      *
      * @param string $from File to copy
      * @param string $to   Final name
      *
      * @return bool Whether the image has its final name
-     *
-     * @throws \ErrorException When PHP reports an error
      */
     private function copyImage(string $from, string $to): bool
     {
-        $source = fopen($from, 'rb');
-        try {
-            $target = fopen($to, 'xb');
-        } catch (\ErrorException $exception) {
-            if (is_file($to)) {
-                return true;
-            }
-
-            throw $exception;
-        }
-        if (false === $source || false === $target) {
-            return false;
+        $error = $this->copyErrorOf($from, $to);
+        if (null === $error) {
+            return true;
         }
 
-        try {
-            stream_copy_to_stream($source, $target);
-        } finally {
-            fclose($source);
-            fclose($target);
-            clearstatcache();
+        $this->logFailure('an image could not be saved in the media folder.', ['from' => $from, 'to' => $to, 'rename_error' => $this->renameErrors[dirname($to)]], $error);
 
-            $isWhole = is_file($to) && filesize($from) === filesize($to);
-            if (!$isWhole && is_file($to)) {
-                unlink($to);
-            }
+        return false;
+    }
+
+    /**
+     * Copy a file and give the error, after removing a copy that is not whole.
+     *
+     * The size is what counts, because a mounted S3 bucket can lose a file while it is closed, without a PHP error.
+     *
+     * @param string $from File to copy
+     * @param string $to   Name of the copy
+     *
+     * @return string|null The error, or null when the copy is whole
+     */
+    private function copyErrorOf(string $from, string $to): ?string
+    {
+        $error = $this->errorOf(static fn (): bool => copy($from, $to));
+        if ($this->isWholeCopy($from, $to)) {
+            return null;
+        }
+        if (is_file($to)) {
+            $this->remove($to);
         }
 
-        return $isWhole;
+        return $error ?? 'The copy is not whole.';
+    }
+
+    /**
+     * Whether a file exists with the size of the original.
+     *
+     * @param string $original File that is whole
+     * @param string $copy     File to compare
+     *
+     * @return bool
+     */
+    private function isWholeCopy(string $original, string $copy): bool
+    {
+        clearstatcache();
+
+        return is_file($copy) && filesize($original) === filesize($copy);
     }
 
     /**

@@ -497,6 +497,28 @@ final class ImageImporterTest extends TestCase
     }
 
     /**
+     * A half written image that a stopped import left in the media folder is replaced and can be read by the web server.
+     *
+     * @return void
+     */
+    public function testHalfWrittenImageIsReplaced(): void
+    {
+        $image = $this->root.'/media/images/rge-studio/'.hash('sha256', self::PNG).'.png';
+        mkdir(dirname($image));
+        file_put_contents($image, substr(self::PNG, 0, 20));
+        chmod($image, 0600);
+
+        $result = $this->importer(new MockHttpClient(new MockResponse(self::PNG)))
+            ->import('<img src="https://cdn.example.org/a.png">', microtime(true) + 30);
+        clearstatcache();
+
+        self::assertSame(1, $result->copied);
+        self::assertSame(self::PNG, file_get_contents($image));
+        self::assertSame(0644, fileperms($image) & 0777);
+        self::assertSame([], $this->logger->records);
+    }
+
+    /**
      * No SVG is kept, with or without script, and its address is emptied.
      *
      * @dataProvider svgFiles

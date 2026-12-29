@@ -495,15 +495,12 @@ class ImageImporter
 
         $name   = $hash.'.'.$extension;
         $target = $directory.'/'.$name;
-        if (is_file($target)) {
-            $this->files->remove($temporary);
-        } elseif (!$this->files->move($temporary, $target)) {
+        if (!$this->files->move($temporary, $target)) {
             $this->files->remove($temporary);
 
             return ['error' => 'The image could not be saved in the media folder.'];
-        } else {
-            $this->files->makeReadable($target);
         }
+        $this->files->makeReadable($target);
 
         return ['url' => $this->publicUrl($name)];
     }
