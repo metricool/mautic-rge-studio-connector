@@ -8,6 +8,7 @@ use MauticPlugin\RgeStudioConnectorBundle\Import\ImageImporter;
 use MauticPlugin\RgeStudioConnectorBundle\Import\ImportProject;
 use MauticPlugin\RgeStudioConnectorBundle\Import\MauticImportProject;
 use MauticPlugin\RgeStudioConnectorBundle\Import\NoImportProject;
+use MauticPlugin\RgeStudioConnectorBundle\Import\SendingWithoutLinkWriter;
 use MauticPlugin\RgeStudioConnectorBundle\Import\UnsubscribeLinkChecker;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 
@@ -78,4 +79,7 @@ return function (ContainerConfigurator $configurator): void {
 
     $services->get(UnsubscribeLinkChecker::class)
         ->arg('$headerRule', UnsubscribeLinkChecker::mauticHasHeaderRule());
+
+    $services->get(SendingWithoutLinkWriter::class)
+        ->arg('$hasEmailSettings', SendingWithoutLinkWriter::mauticHasEmailSettings());
 };

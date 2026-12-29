@@ -100,6 +100,53 @@ Feature: The unsubscribe link is checked
     Then the email name is "Spring offer"
     And the answer counts 0 problems
 
+  Scenario: A design with the tag "transactional" needs no unsubscribe link
+    Given a design 1234567 named "Password changed" with the HTML:
+      """
+      <p>Your password was changed</p>
+      """
+    And the design has the tag "transactional"
+    When RGE Studio sends the design with the secret "current-secret"
+    Then the email name is "Password changed"
+    And the answer counts 0 problems
+
+  Scenario: A pasted unsubscribe address is flagged in a transactional design too
+    Given a design 1234567 named "Password changed" with the HTML:
+      """
+      <p>Your password was changed</p><a href="https://mautic.example.com/email/unsubscribe/abc">Old</a>
+      """
+    And the design has the tag "transactional"
+    When RGE Studio sends the design with the secret "current-secret"
+    Then the email name is "[FIX UNSUBSCRIBE] Password changed"
+    And the email description contains "[FIX UNSUBSCRIBE] A pasted unsubscribe address (/email/unsubscribe/) is in the HTML. It only works for one contact."
+
+  @email-settings
+  Scenario: The tag switches the email's setting on, and an export without the tag switches it off
+    Given a design 1234567 named "Password changed" with the HTML:
+      """
+      <p>Your password was changed</p>
+      """
+    And the design has the tag "transactional"
+    When RGE Studio sends the design with the secret "current-secret"
+    Then the email setting "allowSendingWithoutUnsubscribeLink" is on
+    When the tag "transactional" is taken off the design
+    And RGE Studio sends the design with the secret "current-secret"
+    Then the email setting "allowSendingWithoutUnsubscribeLink" is off
+    And the email name is "[FIX UNSUBSCRIBE] Password changed"
+
+  @email-settings
+  Scenario Outline: The setting changed by hand in Mautic stays
+    Given RGE Studio sent a design without an unsubscribe link and with the tags "<tags>"
+    And someone switched the email setting "allowSendingWithoutUnsubscribeLink" <state> in Mautic
+    When the design subject changes to "New subject"
+    And RGE Studio sends the design with the secret "current-secret"
+    Then the email setting "allowSendingWithoutUnsubscribeLink" is <state>
+
+    Examples:
+      | tags          | state |
+      | transactional | off   |
+      | news          | on    |
+
   Scenario: A quoted greater-than sign inside an attribute does not hide the link
     Given a design 1234567 named "Spring offer" with the HTML:
       """

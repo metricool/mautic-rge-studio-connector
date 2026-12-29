@@ -24,18 +24,19 @@ class EmailImporter
     /**
      * Build the importer.
      *
-     * @param ConnectorSettings      $settings      Plugin settings
-     * @param DesignLinkStore        $store         Design to email links
-     * @param ImageImporter          $images        Image copier
-     * @param UnsubscribeLinkChecker $unsubscribe   Unsubscribe link checks
-     * @param EmailUsage             $usage         Checks on how an email is used
-     * @param EmailModel             $emailModel    Mautic email model
-     * @param ImportProject          $project       Import project, where this Mautic has projects
-     * @param UserModel              $userModel     Mautic user model
-     * @param ActAsUser              $actAs         Runs a save as the import user
-     * @param LinkChecker            $links         Link address check
-     * @param EntityManagerInterface $entityManager Entity manager
-     * @param EmailSettingsFiller    $filler        Sets the language and the tag rule settings
+     * @param ConnectorSettings        $settings      Plugin settings
+     * @param DesignLinkStore          $store         Design to email links
+     * @param ImageImporter            $images        Image copier
+     * @param UnsubscribeLinkChecker   $unsubscribe   Unsubscribe link checks
+     * @param EmailUsage               $usage         Checks on how an email is used
+     * @param EmailModel               $emailModel    Mautic email model
+     * @param ImportProject            $project       Import project, where this Mautic has projects
+     * @param UserModel                $userModel     Mautic user model
+     * @param ActAsUser                $actAs         Runs a save as the import user
+     * @param LinkChecker              $links         Link address check
+     * @param EntityManagerInterface   $entityManager Entity manager
+     * @param EmailSettingsFiller      $filler        Sets the language and the tag rule settings
+     * @param SendingWithoutLinkWriter $linkSetting   Sets whether an email may be sent without an unsubscribe link
      */
     public function __construct(
         private ConnectorSettings $settings,
@@ -50,6 +51,7 @@ class EmailImporter
         private LinkChecker $links,
         private EntityManagerInterface $entityManager,
         private EmailSettingsFiller $filler,
+        private SendingWithoutLinkWriter $linkSetting,
     ) {
     }
 
@@ -116,7 +118,7 @@ class EmailImporter
         try {
             $images   = $this->images->import($this->unsubscribe->normalise($export->html), $deadline);
             $problems = [
-                ConnectorSettings::MARKER_UNSUBSCRIBE => $this->unsubscribe->check($images->html),
+                ConnectorSettings::MARKER_UNSUBSCRIBE => [],
                 ConnectorSettings::MARKER_IMAGES      => array_map(
                     static fn (array $failure): string => $failure['url'].': '.$failure['reason'],
                     $images->failures
@@ -174,6 +176,8 @@ class EmailImporter
         $email->setPlainText(null);
         $email->setPreheaderText(null);
         $email->setIsPublished(false);
+        $isLinkRequired                                  = !$this->linkSetting->write($email, $export->tags);
+        $problems[ConnectorSettings::MARKER_UNSUBSCRIBE] = $this->unsubscribe->check($html, $isLinkRequired);
         $this->checkLinks($html, $problems);
         $ruleValues = $this->filler->fill($email, $export, $problems);
 
