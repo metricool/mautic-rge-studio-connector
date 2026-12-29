@@ -193,6 +193,67 @@ final class UnsubscribeLinkCheckerTest extends TestCase
     }
 
     /**
+     * An email that needs no link may have none, one only in a comment, or one without a List-Unsubscribe header.
+     *
+     * @dataProvider allowedWithoutLink
+     *
+     * @param string $html Email HTML
+     *
+     * @return void
+     */
+    #[DataProvider('allowedWithoutLink')]
+    public function testMissingLinkIsNoProblemWhereNoneIsRequired(string $html): void
+    {
+        $checker = $this->checker(true, ['unsubscribe_text' => 'Unsubscribe here']);
+
+        self::assertNotSame([], $checker->check($html));
+        self::assertSame([], $checker->check($html, false));
+    }
+
+    /**
+     * Emails that are fine when they need no unsubscribe link.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function allowedWithoutLink(): iterable
+    {
+        yield 'no link' => ['<body><p>Your password was changed</p></body>'];
+        yield 'only in a comment' => ['<body><!-- <a href="{unsubscribe_url}">x</a> --><p>Hello</p></body>'];
+        yield 'text only in the title' => ['<html><head><title>{unsubscribe_text}</title></head><body><p>Hello</p></body></html>'];
+        yield 'text in upper case' => ['<body><p>{UNSUBSCRIBE_TEXT}</p></body>'];
+    }
+
+    /**
+     * A link that breaks, or that was pasted from a real email, is a problem in an email that needs no link too.
+     *
+     * @return void
+     */
+    public function testBrokenAndPastedLinksAreReportedWhereNoneIsRequired(): void
+    {
+        $html = '<body><a href="https://preview.example.com/{unsubscribe_url}">x</a><a href="%7Bunsubscribe_url%7D">y</a>'
+            .'<a href="https://m.example.com/email/unsubscribe/abc">z</a></body>';
+
+        self::assertSame([
+            'An unsubscribe token sits inside a longer address or inside an attribute, so that link breaks.',
+            'An unsubscribe token is URL-encoded (%7B...%7D), and Mautic never replaces it.',
+            'A pasted unsubscribe address (/email/unsubscribe/) is in the HTML. It only works for one contact.',
+        ], $this->checker()->check($html, false));
+    }
+
+    /**
+     * A missing link comes before a broken one in the list.
+     *
+     * @return void
+     */
+    public function testMissingLinkComesBeforeABrokenOne(): void
+    {
+        self::assertSame([
+            'There is no working unsubscribe link. Use {unsubscribe_url} as the whole link address, or {unsubscribe_text} as text.',
+            'An unsubscribe token sits inside a longer address or inside an attribute, so that link breaks.',
+        ], $this->checker()->check('<body><a href="https://preview.example.com/{unsubscribe_url}">x</a></body>'));
+    }
+
+    /**
      * A scheme before a lone token is removed, as Mautic does at send time.
      *
      * @return void
