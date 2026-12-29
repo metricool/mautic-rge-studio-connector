@@ -73,6 +73,7 @@ final class UnsubscribeLinkCheckerTest extends TestCase
         yield 'no link' => ['<body><p>Hello</p></body>', 'no working unsubscribe link'];
         yield 'glued to an address' => ['<body><a href="https://preview.example.com/{unsubscribe_url}">x</a></body>', 'inside a longer address'];
         yield 'text token in an attribute' => ['<body><a href="{unsubscribe_text}">x</a></body>', 'inside a longer address or inside an attribute'];
+        yield 'link in upper case' => ['<body><a href="{UNSUBSCRIBE_URL}">x</a></body>', 'no working unsubscribe link'];
         yield 'only in a comment' => ['<body><!-- <a href="{unsubscribe_url}">x</a> --></body>', 'only inside HTML comments'];
         yield 'url encoded' => ['<body><a href="{unsubscribe_url}">x</a><a href="%7Bunsubscribe_url%7D">y</a></body>', 'URL-encoded'];
         yield 'upper case hex entity' => ['<body><a href="{unsubscribe_url}">x</a><p>&#X7B;unsubscribe_text&#X7D;</p></body>', 'HTML entities'];
@@ -221,6 +222,38 @@ final class UnsubscribeLinkCheckerTest extends TestCase
         yield 'only in a comment' => ['<body><!-- <a href="{unsubscribe_url}">x</a> --><p>Hello</p></body>'];
         yield 'text only in the title' => ['<html><head><title>{unsubscribe_text}</title></head><body><p>Hello</p></body></html>'];
         yield 'text in upper case' => ['<body><p>{UNSUBSCRIBE_TEXT}</p></body>'];
+        yield 'link in upper case' => ['<body><a href="{UNSUBSCRIBE_URL}">x</a></body>'];
+    }
+
+    /**
+     * A token that breaks its link is reported whatever its case, because Mautic replaces tokens in any case.
+     *
+     * @dataProvider brokenTokensInCapitals
+     *
+     * @param string $html Email HTML
+     *
+     * @return void
+     */
+    #[DataProvider('brokenTokensInCapitals')]
+    public function testBrokenTokensAreReportedInAnyCase(string $html): void
+    {
+        self::assertSame(
+            ['An unsubscribe token sits inside a longer address or inside an attribute, so that link breaks.'],
+            $this->checker()->check($html, false)
+        );
+    }
+
+    /**
+     * Links that break, with their token in capitals.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function brokenTokensInCapitals(): iterable
+    {
+        yield 'upper case inside an address' => ['<body><a href="https://preview.example.com/{UNSUBSCRIBE_URL}">x</a></body>'];
+        yield 'mixed case inside an address' => ['<body><a href="https://preview.example.com/{Unsubscribe_Url}">x</a></body>'];
+        yield 'text token in an attribute' => ['<body><a href="{UNSUBSCRIBE_TEXT}">x</a></body>'];
+        yield 'href of an element that is not a link' => ['<body><base href="{UNSUBSCRIBE_URL}"></body>'];
     }
 
     /**

@@ -191,7 +191,8 @@ class UnsubscribeLinkChecker
      * A token works as the whole href of a link, an a or area element ({unsubscribe_url}), or as text shown in
      * the body ({unsubscribe_text}). It breaks inside a longer address, in the href of any other element, or
      * ({unsubscribe_text}) inside any attribute. The content of title, style and script elements is plain text,
-     * not tags, and no text in the head is shown.
+     * not tags, and no text in the head is shown. Only a token in lower case counts as working, but one in any case
+     * can break, because Mautic replaces tokens whatever their case.
      *
      * @param string $html HTML to scan
      *
@@ -229,17 +230,15 @@ class UnsubscribeLinkChecker
     {
         preg_match_all('/([^\s=\/>]+)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))/s', $tag, $attributes, PREG_SET_ORDER);
         foreach ($attributes as $attribute) {
-            $value = $this->attributeValue($attribute);
+            $value          = $this->attributeValue($attribute);
+            $lowerCaseValue = strtolower($value);
+            $isWholeAddress = $link && 'href' === strtolower($attribute[1]) && self::URL_TOKEN === trim($lowerCaseValue);
 
-            if (str_contains($value, self::URL_TOKEN)) {
-                if ($link && 'href' === strtolower($attribute[1]) && self::URL_TOKEN === trim($value)) {
-                    $found['working'] = true;
-                } else {
-                    $found['broken'] = true;
-                }
+            if ($isWholeAddress && str_contains($value, self::URL_TOKEN)) {
+                $found['working'] = true;
             }
 
-            if (str_contains($value, self::TEXT_TOKEN)) {
+            if (!$isWholeAddress && (str_contains($lowerCaseValue, self::URL_TOKEN) || str_contains($lowerCaseValue, self::TEXT_TOKEN))) {
                 $found['broken'] = true;
             }
         }
